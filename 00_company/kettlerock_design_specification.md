@@ -1,6 +1,6 @@
 # Kettlerock Value Stores: Design Specification
 
-**Author:** Fatiha Abisola Okesola · **Version:** 3.3 · **Last updated:** 2026-11-14
+**Author:** Fatiha Abisola Okesola · **Version:** 3.4 · **Last updated:** 2026-11-14
 
 > A fictional Canadian value retailer, generated from synthetic data calibrated to public retail benchmarks and the M5 dataset, for one FY2028 planning season told in seven chapters across FP&A and strategic finance.
 
@@ -55,8 +55,10 @@ These definitions are fixed; every table, analysis and write-up uses them.
 | Items | Units sold in sales transactions, before returns. |
 | Returns | Units and value returned by customers, recorded separately from transactions. |
 | Net units | Items minus units returned. |
-| Items per basket | Items ÷ transactions, derived from integer counts. |
-| Average ticket | Net sales ÷ transactions. |
+| Items per basket (gross items per transaction) | Items ÷ transactions, derived from integer counts; null on days with no transactions. |
+| Net items per transaction | Net units ÷ transactions; null on days with no transactions. |
+| Average selling price | Net sales ÷ net units; null when net units are zero. |
+| Average ticket | Net sales ÷ transactions = net items per transaction × average selling price. |
 | Net sales | Gross sales − promotional discounts − markdowns − returns, excluding sales taxes. |
 | Comparable store | Assessed by fiscal month: a store is comparable in a month if it has been open at least 13 full fiscal months before it, and neither that month nor the same month a year earlier includes any part of a closure longer than 14 consecutive days, for any reason. Only the affected months are excluded; quarter and year comparable growth sum comparable store-months. |
 | Comparable sales growth | Net sales growth of comparable stores against the same fiscal period last year. |
@@ -94,7 +96,7 @@ A mature standard store sells about $2.95M a year at about a 19% store contribut
 | Mature store net sales | Standard ≈ $2.95M/yr; compact ≈ 75% of standard | A, checked against B |
 | Ramp-up (share of mature sales) | Year 1: 70%; Year 2: 85%; Year 3: 95%; Year 4+: 100% | A |
 | Average ticket | ≈ $11.50 | A, checked against B |
-| Items per basket | ≈ 4.3 (average unit price ≈ $2.67) | D |
+| Items per basket | ≈ 4.3–4.5, derived so the FY2026 base net ticket is $11.50 (net sales per unit sold ≈ $2.58–2.67, depending on the item price mix) | D |
 | Transactions per day (mature standard store) | ≈ 705 ($2.95M ÷ 364 days ÷ $11.50) | D |
 | Gross margin | ≈ 41% of net sales | B (range) |
 | Store labour | ≈ 10.5% of sales (≈ 280 hours/week at maturity: fixed coverage of 2 staff × 70 open hours, plus ≈ 0.028 hours per transaction, at a loaded wage) | A; wage paths O |
@@ -320,13 +322,13 @@ One daily basket-generation process per store produces transactions, items, cate
 
 **Basket model (per store, per day):**
 
-1. Draw integer transactions (traffic) per store-day from the traffic model (section 19), including any qualifying category-wide price effect.
-2. Compute each item's baseline expected units for the day: transactions × the item's baseline units per transaction (category seasonality, season windows, persistent item shares).
-3. Apply each item's price-response multiplier: price-adjusted expected units per item.
-4. Sum price-adjusted expected units by category and draw integer units per category around those sums. Items = the sum of integer category units.
-5. Derive category mix and items per basket. Items per basket = items ÷ transactions, from integer counts, never multiplied out and rounded.
-6. Price each category's units by its price point mix to get gross sales; apply discount, markdown and return rates to get net sales and returns (returned units are integers).
-7. Each week, allocate integer category-week units across items in proportion to their price-adjusted expected units (a multinomial split), so item units follow the price response and sum to the category exactly.
+1. Take integer transactions per store-day from the traffic model (section 19), including any qualifying category-wide price effect.
+2. Compute expected units for each bucket: transactions × units sold per transaction × the bucket's within-month share. Buckets are consumables, general merchandise, and each seasonal window at full price and in clearance. Units sold per transaction follow the ticket growth path (GR-02) and are derived so the FY2026 base net ticket is $11.50. Category seasonality sets within-month shares only and never multiplies total demand, which reaches the store once, through transactions.
+3. Apply each item's price-response multiplier to its expected units (1 throughout the history, because price points did not change).
+4. Draw the day's items (integer units sold) around the sum of the buckets' expected units, then allocate them across buckets by a multinomial draw on expected units × weekly category drift, so the buckets always sum exactly to items.
+5. Allocate each bucket's units across its items by a multinomial draw on item popularity. Seasonal items sell only in their window (full price) and its clearance period (clearance price).
+6. Draw returned units per unit sold, value every item and day in whole cents (gross sales, discounts on full-price units, markdowns on clearance units, returns at the price paid) and derive net sales.
+7. Publish category-day and item-week totals as sums of the same item-day cents, so every reconciliation holds exactly. Items per basket and average selling price are derived from integer counts, never multiplied out and rounded.
 
 **Price response rule:**
 
@@ -447,8 +449,8 @@ The first release has 9 dimension tables, 13 fact tables and 4 reference or seal
 | Table | One row per | Key contents |
 | --- | --- | --- |
 | `fact_traffic_day` | Store × day, every day from the store's opening (or the start of FY2025) to the Q3 FY2027 close, closed days included | Trading status (open, reduced hours, holiday closure, remodel closure, unplanned closure); integer transactions, zero on closed days; items and items per basket (added with category sales); return-only visits excluded |
-| `fact_sales_category_day` | Store × category × day | Integer units sold and returned, gross sales, discounts, markdowns, returns value, net sales, COGS components, gross margin |
-| `fact_sales_item_week` | Store × item × week | Integer units, net sales, average selling price, COGS; sums to category-week |
+| `fact_sales_category_day` | Store × category × day | Integer units sold, units returned and net units; gross sales, discounts, markdowns, returns value, net sales; COGS components and gross margin (added with cost of goods) |
+| `fact_sales_item_week` | Store × item × fiscal week in which the item was on sale at the store | Integer units sold, units returned and net units; gross sales, discounts, markdowns, returns value, net sales; average selling price (net sales ÷ net units, null when net units are zero); COGS (added with cost of goods); sums to category-week |
 | `fact_price_change` | Item × effective date | Old and new price point, scope (all stores or listed stores) |
 | `fact_cost_history` | Item × effective date | Supplier cost and currency, inbound freight rate, duty and tariff rate; landed unit cost derived at the shipment-date exchange rate |
 | `fact_macro_month` | Month × series × version | CAD/USD, base rate, CPI, minimum wages; observed for actuals, outlook for plans |
@@ -501,8 +503,8 @@ The generator runs traffic first and rolls everything up from it, then builds ea
     - **Noise:** weekly store drift (first-order autoregressive on the log level), then an integer Poisson count around the day's expected value. Drift settings are calibrated by simulation so that a calendar-adjusted noise measure of the final transactions meets the store-total targets from M5.
     - **Published:** date, store, trading status and transactions only.
 4. **Item demand:** baseline expected units per item per store-day, then each item's price-response multiplier (section 12).
-5. **Category units and sales:** sum expected item units by category, draw integer category units, derive category mix and items per basket, then gross sales, discounts, markdowns, returns and net sales.
-6. **Items:** weekly multinomial allocation of integer category-week units across items by price-adjusted expected units; seasonal items only in their window.
+5. **Items and sales:** expected units per bucket from transactions, units per transaction and within-month shares; integer items per store-day; multinomial allocation across buckets with weekly category drift (compositional, so categories always sum to items); a seasonal sell-through miss lowers its window's full-price units, half of the lost units sell in clearance and the rest are kept as unsold stock for inventory; returns per unit; all amounts in whole cents.
+6. **Items:** daily multinomial allocation of each bucket's units across its items by popularity, stored weekly; seasonal items only in their window and clearance period.
 7. **Cost of goods:** landed unit cost from `fact_cost_history` at the real exchange rate, supplier rebates, shrink, end-of-season write-downs.
 8. **Inventory and payables:** monthly receipts by the purchasing rule; inventory roll-forward at landed cost; payables by payment terms.
 9. **Store costs:** labour hours = fixed coverage (2 staff × open hours) + hours per transaction × transactions, costed at the provincial wage path; occupancy from leases; other costs including card fees.
