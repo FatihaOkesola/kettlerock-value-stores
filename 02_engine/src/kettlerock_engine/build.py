@@ -32,12 +32,22 @@ def build_history(cfg, params, tables) -> dict:
     """Trading history. Refuses to run unless the seal verifies (Milestone 2)."""
     from .seal import verify_seal, SEED_FILE, SEALED_FILE
     from .traffic import build_traffic
+    from .sales import generate_sales, publish
     m = verify_seal(cfg)
     seed_hex = (cfg.sealed_dir / SEED_FILE).read_text(encoding="ascii").strip()
     sealed_bytes = (cfg.sealed_dir / SEALED_FILE).read_bytes()
     for w in m["warnings"]:
         print(f"Note: {w}.")
-    return {"fact_traffic_day": build_traffic(cfg, params, tables, seed_hex, sealed_bytes)}
+    return build_history_from(cfg, params, tables, seed_hex, sealed_bytes)
+
+
+def build_history_from(cfg, params, tables, seed_hex: str, sealed_bytes: bytes) -> dict:
+    """Traffic (Milestone 3) and sales (Milestone 4) from a given seed and sealed file."""
+    from .traffic import build_traffic
+    from .sales import generate_sales, publish
+    traffic = build_traffic(cfg, params, tables, seed_hex, sealed_bytes, keep_components=True)
+    sales = generate_sales(cfg, params, tables, traffic, seed_hex, sealed_bytes)
+    return publish(traffic, sales, tables)
 
 
 def main():

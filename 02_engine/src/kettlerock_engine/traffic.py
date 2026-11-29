@@ -44,6 +44,7 @@ class Sealed:
     level: dict
     remodel_lift: dict
     comp_trx: dict
+    comp_tkt: dict
     trade_down: float
     recapture: float
     events: pd.DataFrame
@@ -59,6 +60,7 @@ def read_sealed(sealed_bytes: bytes) -> Sealed:
         remodel_lift={k.split("|")[0]: (date.fromisoformat(k.split("|")[1]), v / 100)
                       for k, v in zip(get("SWP-REMODEL-LIFT").scope, get("SWP-REMODEL-LIFT").value.astype(float))},
         comp_trx={int(k[2:]): v / 100 for k, v in zip(get("SWP-COMP-TRX").scope, get("SWP-COMP-TRX").value.astype(float))},
+        comp_tkt={int(k[2:]): v / 100 for k, v in zip(get("SWP-COMP-TKT").scope, get("SWP-COMP-TKT").value.astype(float))},
         trade_down=float(get("SWP-TRADE-DOWN").value.iloc[0]),
         recapture=float(get("SWP-RECAPTURE").value.iloc[0]),
         events=ev,
@@ -96,23 +98,33 @@ def ramp_factor(age_days: np.ndarray) -> np.ndarray:
 
 
 def growth_index(dim_date: pd.DataFrame, comp: dict) -> pd.Series:
-    """TR-01: linear in logs between fiscal-year midpoints through each year's growth; FY2026 average = 1."""
-    d = dim_date.assign(d=pd.to_datetime(dim_date.date))
+    """TR-01 and TK-01: a path linear in logs between fiscal-year midpoints, with the midpoint levels solved so
+    that each fiscal year's average grows on the previous year's average by exactly that year's sealed rate;
+    scaled so the FY2026 average is 1. Time is counted in calendar days (date ordinals), so the result does
+    not depend on how a pandas version stores dates internally."""
+    d = dim_date.assign(d=pd.to_datetime(dim_date.date).dt.date)
+    t = np.array([x.toordinal() for x in d.d], dtype=float)
+    fy = d.fiscal_year.to_numpy()
     years = sorted(comp)
-    mids = {y: d[d.fiscal_year == y].d.mean() for y in years}
-    knots_t, knots_v, level = [], [], 0.0
-    for i, y in enumerate(years):
-        if i:
-            level += np.log1p(comp[y])
-        knots_t.append(mids[y].value); knots_v.append(level)
-    t = d.d.astype("int64").to_numpy()
-    span = (mids[years[-1]] - mids[years[0]]).value / (len(years) - 1)
+    knots_t = [t[fy == y].mean() for y in years]
+    span = (knots_t[-1] - knots_t[0]) / (len(years) - 1)
     first_slope, last_slope = np.log1p(comp[years[0]]) / span, np.log1p(comp[years[-1]]) / span
-    v = np.interp(t, knots_t, knots_v)
-    v = np.where(t < knots_t[0], knots_v[0] + (t - knots_t[0]) * first_slope, v)
-    v = np.where(t > knots_t[-1], knots_v[-1] + (t - knots_t[-1]) * last_slope, v)
-    g = pd.Series(np.exp(v), index=d.d.dt.date.to_numpy())
-    return g / g[(d.fiscal_year == 2026).to_numpy()].mean()
+    knots_v = np.cumsum([0.0] + [np.log1p(comp[y]) for y in years[1:]])
+
+    def path(kv):
+        v = np.interp(t, knots_t, kv)
+        v = np.where(t < knots_t[0], kv[0] + (t - knots_t[0]) * first_slope, v)
+        return np.where(t > knots_t[-1], kv[-1] + (t - knots_t[-1]) * last_slope, v)
+
+    for _ in range(200):
+        means = np.array([np.exp(path(knots_v))[fy == y].mean() for y in years])
+        target = np.log1p(np.array([comp[y] for y in years[1:]]))
+        gap = target - np.diff(np.log(means))
+        if np.abs(gap).max() < 1e-13:
+            break
+        knots_v[1:] += np.cumsum(gap)
+    g = pd.Series(np.exp(path(knots_v)), index=d.d.to_numpy())
+    return g / g[fy == 2026].mean()
 
 
 def underlying(cfg, params: Params, tables: dict, sealed: Sealed) -> pd.DataFrame:
@@ -284,35 +296,52 @@ def build_traffic(cfg, params: Params, tables: dict, seed_hex: str, sealed_bytes
 
 # ---------------------------------------------------------------- the noise measure (same method as m5_patterns.ipynb)
 
-def weekly_noise(f: pd.DataFrame, dim_store: pd.DataFrame, events: pd.DataFrame, calendar_adjusted: bool = True) -> pd.DataFrame:
-    """Store-total weekly noise and persistence on mature comparable stores and eligible full weeks.
+def eligible_weeks(f: pd.DataFrame, events: pd.DataFrame) -> pd.DataFrame:
+    """TR-08 eligibility, shared by the traffic and category noise measures.
 
-    Same measure as the M5 notebook: weekly totals against a 13-week centred moving average, in logs.
-    A week counts only if the store is mature (open three years or more) for the whole week, the week has no
-    closure or reduced-hours day, and no remodel, unplanned closure or store-level event falls inside its
-    13-week window.
-    """
+    One row per store and full fiscal week with a flag: the store is mature (open three years or more)
+    for the whole week, the week has no closure or reduced-hours day, and no remodel, unplanned closure
+    or store-level event falls inside its 13-week window."""
     g = f.assign(wk=f.fiscal_year.astype(int) * 100 + f.fiscal_week.astype(int))
-    rows = []
+    out = []
     for store, s in g.groupby("store_id"):
-        wk = s.groupby("wk").agg(trx=("transactions", "sum"), exp=("expected", "sum"), days=("date", "size"), first=("date", "min"), last=("date", "max"),
+        wk = s.groupby("wk").agg(days=("date", "size"), first=("date", "min"), last=("date", "max"),
                                  closed=("status", lambda x: (x != STATUS_OPEN).sum()),
                                  structural=("status", lambda x: x.isin([STATUS_REMODEL, STATUS_UNPLANNED]).sum()),
                                  ramp=("ramp", "min"))
         wk = wk[wk.days == 7]
-        wk["y"] = wk.trx / wk.exp if calendar_adjusted else wk.trx
-        struct = wk.structural.astype(bool).copy()
+        struct = wk.structural.astype(bool).to_numpy().copy()
         for _, e in events.iterrows():
             if store in e.stores.split(";") and e.type in (COMPETITOR, LOCAL):
-                active = (pd.to_datetime(wk["last"]) >= pd.Timestamp(e.start_date)) & \
-                         (pd.to_datetime(wk["first"]) <= pd.Timestamp(e.end_date))
-                struct |= active.to_numpy()
+                struct |= ((pd.to_datetime(wk["last"]) >= pd.Timestamp(e.start_date)) &
+                           (pd.to_datetime(wk["first"]) <= pd.Timestamp(e.end_date))).to_numpy()
+        window = pd.Series(struct.astype(int), index=wk.index).rolling(13, center=True, min_periods=1).max().astype(bool)
+        ok = (wk.ramp >= 1.0) & (wk.closed == 0) & ~window
+        out.append(pd.DataFrame({"store_id": store, "wk": wk.index, "eligible": ok.to_numpy()}))
+    return pd.concat(out, ignore_index=True)
+
+
+def noise_stats(weekly: pd.DataFrame, value: str, keys: list[str], eligible: pd.DataFrame) -> pd.DataFrame:
+    """The M5 method on a weekly series: log deviation from a 13-week centred moving average, on eligible
+    weeks only; returns noise and persistence per series (at least 52 eligible weeks)."""
+    rows = []
+    w = weekly.merge(eligible, on=["store_id", "wk"], how="inner")
+    for k, s in w.groupby(keys):
+        s = s.sort_values("wk")
+        y = s[value].astype(float).to_numpy()
         with np.errstate(divide="ignore", invalid="ignore"):
-            dev = np.log(wk.y.astype(float) / wk.y.astype(float).rolling(13, center=True).mean())
-        window_struct = struct.astype(int).rolling(13, center=True, min_periods=1).max().astype(bool)
-        ok = (wk.ramp >= 1.0) & (wk.closed == 0) & ~window_struct
-        dev = dev.where(ok)
+            dev = np.log(y / pd.Series(y).rolling(13, center=True).mean().to_numpy())
+        dev = pd.Series(dev).where(s.eligible.to_numpy())
         if dev.notna().sum() >= 52:
-            rows.append({"store_id": store, "noise_sd": dev.std(), "lag1_autocorr": dev.autocorr(1),
-                         "weeks": int(dev.notna().sum())})
+            rows.append({**dict(zip(keys, k if isinstance(k, tuple) else (k,))), "noise_sd": dev.std(),
+                         "lag1_autocorr": dev.autocorr(1), "weeks": int(dev.notna().sum())})
     return pd.DataFrame(rows)
+
+
+def weekly_noise(f: pd.DataFrame, dim_store: pd.DataFrame, events: pd.DataFrame, calendar_adjusted: bool = True) -> pd.DataFrame:
+    """TR-08: store-total weekly noise and persistence on mature stores and eligible full weeks."""
+    g = f.assign(wk=f.fiscal_year.astype(int) * 100 + f.fiscal_week.astype(int))
+    wk = g.groupby(["store_id", "wk"]).agg(trx=("transactions", "sum"), exp=("expected", "sum"), days=("date", "size")).reset_index()
+    wk = wk[wk.days == 7]
+    wk["y"] = wk.trx / wk.exp if calendar_adjusted else wk.trx
+    return noise_stats(wk, "y", ["store_id"], eligible_weeks(f, events))
