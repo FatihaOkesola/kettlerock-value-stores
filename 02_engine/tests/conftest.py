@@ -39,3 +39,29 @@ def traffic_components(cfg, params, tables, test_sealed_bytes):
 def traffic_table(cfg, params, tables, test_sealed_bytes):
     from kettlerock_engine.traffic import build_traffic
     return build_traffic(cfg, params, tables, TEST_SEED, test_sealed_bytes)
+
+
+@pytest.fixture(scope="session")
+def sales_components(cfg, params, tables, traffic_components, test_sealed_bytes):
+    from kettlerock_engine.sales import generate_sales
+    return generate_sales(cfg, params, tables, traffic_components, TEST_SEED, test_sealed_bytes)
+
+
+@pytest.fixture(scope="session")
+def history(traffic_components, sales_components, tables):
+    from kettlerock_engine.sales import publish
+    return publish(traffic_components, sales_components, tables)
+
+
+# A second public seed whose world includes a seasonal sell-through miss (Halloween 2024)
+MISS_SEED = "0" * 63 + "1"
+
+
+@pytest.fixture(scope="session")
+def miss_world(cfg, params, tables):
+    from kettlerock_engine.world import draw_world
+    from kettlerock_engine.traffic import build_traffic
+    from kettlerock_engine.sales import generate_sales
+    sb = draw_world(MISS_SEED, params, tables)
+    f = build_traffic(cfg, params, tables, MISS_SEED, sb, keep_components=True)
+    return f, generate_sales(cfg, params, tables, f, MISS_SEED, sb), sb

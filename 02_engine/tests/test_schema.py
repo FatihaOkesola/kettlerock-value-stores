@@ -16,13 +16,13 @@ def _ddl_columns():
     return tables
 
 
-def test_every_table_has_a_definition(tables, traffic_table):
-    assert set(_ddl_columns()) == set(tables) | {"fact_traffic_day"}
+def test_every_table_has_a_definition(tables, history):
+    assert set(_ddl_columns()) == set(tables) | set(history)
 
 
-def test_columns_match_csv_order(tables, traffic_table):
+def test_columns_match_csv_order(tables, history):
     ddl = _ddl_columns()
-    for name, df in {**tables, "fact_traffic_day": traffic_table}.items():
+    for name, df in {**tables, **history}.items():
         assert ddl[name] == list(df.columns), name
 
 

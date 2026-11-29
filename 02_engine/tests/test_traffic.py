@@ -45,8 +45,10 @@ def test_one_row_per_store_day_from_opening(traffic_table, tables, window):
     assert set(traffic_table.store_id) == set(s.store_id)
 
 
-def test_published_columns_only(traffic_table):
+def test_published_columns_only(traffic_table, history):
     assert list(traffic_table.columns) == ["date_id", "date", "store_id", "trading_status", "transactions"]
+    assert list(history["fact_traffic_day"].columns) == ["date_id", "date", "store_id", "trading_status", "transactions", "items"]
+    assert history["fact_traffic_day"].drop(columns="items").equals(traffic_table)
 
 
 def test_counts_are_whole_and_closed_days_are_zero(traffic_table):
@@ -206,3 +208,25 @@ def test_history_refuses_without_a_seal(cfg, params, tables, tmp_path):
     bare = dataclasses.replace(cfg, sealed_dir=tmp_path / "s", commitment_dir=tmp_path / "c")
     with pytest.raises(FileNotFoundError):
         build_history(bare, params, tables)
+
+
+def test_growth_index_delivers_the_sealed_rates(tables, sealed):
+    """Annual averages of the underlying level grow by exactly the sealed rates (TR-01), counted in days."""
+    from kettlerock_engine.traffic import growth_index
+    d = tables["dim_date"].assign(d=pd.to_datetime(tables["dim_date"].date).dt.date)
+    for comp in (sealed.comp_trx, sealed.comp_tkt):
+        g = growth_index(tables["dim_date"], comp)
+        m = {y: g[d[d.fiscal_year == y].d.to_numpy()].mean() for y in (2025, 2026, 2027)}
+        assert m[2026] == pytest.approx(1.0, abs=1e-12)
+        assert m[2026] / m[2025] - 1 == pytest.approx(comp[2026], abs=1e-9)
+        assert m[2027] / m[2026] - 1 == pytest.approx(comp[2027], abs=1e-9)
+        assert abs(comp[2026]) > 1e-4 or abs(comp[2027]) > 1e-4
+
+
+def test_growth_index_ignores_date_storage(tables, sealed):
+    """The same path whether dates arrive as text, nanosecond or microsecond timestamps."""
+    from kettlerock_engine.traffic import growth_index
+    base = growth_index(tables["dim_date"], sealed.comp_trx)
+    for unit in ("ns", "us", "s"):
+        dd = tables["dim_date"].assign(date=pd.to_datetime(tables["dim_date"].date).astype(f"datetime64[{unit}]"))
+        assert np.allclose(growth_index(dd, sealed.comp_trx).to_numpy(), base.to_numpy(), rtol=0, atol=1e-15)
