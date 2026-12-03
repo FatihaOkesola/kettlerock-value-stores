@@ -1,6 +1,6 @@
 # Kettlerock Value Stores: Design Specification
 
-**Author:** Fatiha Abisola Okesola · **Version:** 3.4 · **Last updated:** 2026-11-14
+**Author:** Fatiha Abisola Okesola · **Version:** 3.5 · **Last updated:** 2026-11-28
 
 > A fictional Canadian value retailer, generated from synthetic data calibrated to public retail benchmarks and the M5 dataset, for one FY2028 planning season told in seven chapters across FP&A and strategic finance.
 
@@ -68,6 +68,12 @@ These definitions are fixed; every table, analysis and write-up uses them.
 | Covenant EBITDA | Adjusted EBITDA after lease payments, no lease add-back (section 8). |
 | Net debt | Term loan + revolver − cash; excludes lease liabilities. |
 | As-of date | The date a plan version was built; it may use no information from after this date. |
+| Landed cost | Supplier cost (imports at the shipment month's USD/CAD rate) × (1 + inbound freight rate + duty and tariff rate). |
+| Average cost | Periodic weighted average by item and fiscal month: (opening value + receipts at cost) ÷ (opening units + received units). |
+| Cover target | The stock an item should hold at a month end: store stock for every trading store plus a set number of days of next month's forecast demand. |
+| Emergency receipt | Stock bought at short notice, at a premium, on a day when stock would otherwise go negative; a modelling simplification reported on its own line. |
+| Warm-up period | FY2025: forecasts cannot yet use 13 weeks of history or a prior-year seasonal window, so emergency receipts are reported but excluded from steady-state validation. |
+| Cost rounding | An accounting reconciliation adjustment that makes rounded rows tie exactly; shown in the inventory roll-forward and excluded from cost of goods and every margin. |
 
 ## 3. Company profile
 
@@ -238,7 +244,9 @@ Kettlerock reports on an internal management basis in CAD, with lease payments a
 
 **Revenue:** gross sales at ticket price − promotional discounts − markdowns − returns = net sales. Sales taxes (HST, GST, QST) are excluded.
 
-**Cost of goods (COGS):** landed cost of units sold + shrink + inventory write-downs − supplier rebates and allowances. Landed cost = supplier cost (imports at the exchange rate on the shipment date) + inbound freight + duty and tariffs; inventory is carried at landed cost. Supplier rebates reduce COGS when earned and are not deducted from inventory.
+**Cost of goods (COGS):** landed cost of units sold + shrink + inventory write-downs − supplier rebates and allowances. Landed cost = supplier cost (imports at the exchange rate on the shipment date) + inbound freight + duty and tariffs; inventory is carried at landed cost. Supplier rebates reduce COGS when earned and are not deducted from inventory; they are 1% of pre-rebate COGS.
+
+**Inventory costing:** periodic weighted average cost by item and fiscal month, including goods in transit. Units sold, returned, shrunk and written off in a month are all costed at that month's average; returns are booked on the day of sale, so they reverse at their original cost. Costs are kept to $0.0001. When an item's stock reaches zero, any value left by rounding goes to a separate cost rounding adjustment, which is not part of COGS.
 
 | Margin level | Definition |
 | --- | --- |
@@ -346,9 +354,12 @@ The core models monthly inventory by category with a seasonal build and simple p
 
 **Inventory (monthly, at landed cost, by category):**
 
-- Valued at landed cost (supplier cost at the shipment-date exchange rate + inbound freight + duty and tariffs). Roll-forward: opening + receipts at landed cost − landed cost of units sold − shrink − write-downs = closing. Supplier rebates go to COGS, not inventory (section 8).
-- Receipts follow a simplified purchasing rule: domestic goods arrive roughly in step with sales; imported and seasonal goods arrive ahead of their selling window by an authored lead time (holiday goods ≈ 8–12 weeks). Imported goods enter inventory at shipment and are shown as in-transit until they reach the distribution centre.
-- New stores add opening inventory in the month before opening.
+- Valued at landed cost (supplier cost at the shipment month's exchange rate + inbound freight + duty and tariffs). Roll-forward: opening + receipts at landed cost − landed cost of units sold − shrink − write-downs − cost rounding = closing. Supplier rebates go to COGS, not inventory (section 8).
+- One company-wide ledger per item (stores and distribution centre pooled), run day by day. Each day: opening stock, scheduled receipts, an emergency receipt for any shortfall, sales, returns. Shrink is booked at month end in units (a calibrated unit rate on net units sold), capped at the pre-shrink closing stock. Unsold seasonal stock is written off at the end of its clearance period.
+- **Forecasts** use only what a buyer knows on the order date. Regular items: the last 13 complete weeks of observed net units sold, divided by the public plan for those weeks, projected onto the plan for the delivery period; item shares from the same 13 weeks. Seasonal windows: last year's same window, scaled by the change in the plan (store count and ramp-up). Without that history, the public plan itself (store strength 1, no growth, no events), split across items by the item mix management knows from trading before FY2025. Forecasts read sales, never receipts.
+- **Receipts:** domestic goods are ordered at the start of each fiscal month and delivered weekly; imports are ordered 13 weeks before their arrival month and ship 5 weeks before it; both order up to the forecast plus a cover target, less stock on hand and on order. Seasonal goods are bought once per window at forecast + 5%: holiday goods (Halloween, Christmas) ordered 23 weeks before the window, shipped at 15, arriving at 10; other seasonal goods arriving 6 weeks ahead (an authored operational assumption). Imported goods enter inventory at shipment and are shown as in-transit until they reach the distribution centre.
+- **Emergency receipts:** because sales are generated before inventory and never limited by stock in the core release, any shortfall is met the same day at landed cost + 10% and reported on its own line. FY2025 is a forecast warm-up period, reported separately from steady-state validation; its emergency receipts stay in inventory, COGS and cash.
+- **Store stock:** each store's $180K opening inventory is a one-time receipt in the month before it opens, then a persistent target stock level replenished by normal orders; it is never added again, and it is recorded separately by store for opening economics.
 
 **Payables:** domestic suppliers are paid ≈ 30 days after delivery. Imports are paid 30% as a deposit when the order is placed and 70% at shipment; ownership transfers at shipment. Deposits are held as a current asset until shipment. All terms are authored and recorded in the registry.
 
@@ -449,14 +460,14 @@ The first release has 9 dimension tables, 13 fact tables and 4 reference or seal
 | Table | One row per | Key contents |
 | --- | --- | --- |
 | `fact_traffic_day` | Store × day, every day from the store's opening (or the start of FY2025) to the Q3 FY2027 close, closed days included | Trading status (open, reduced hours, holiday closure, remodel closure, unplanned closure); integer transactions, zero on closed days; items and items per basket (added with category sales); return-only visits excluded |
-| `fact_sales_category_day` | Store × category × day | Integer units sold, units returned and net units; gross sales, discounts, markdowns, returns value, net sales; COGS components and gross margin (added with cost of goods) |
-| `fact_sales_item_week` | Store × item × fiscal week in which the item was on sale at the store | Integer units sold, units returned and net units; gross sales, discounts, markdowns, returns value, net sales; average selling price (net sales ÷ net units, null when net units are zero); COGS (added with cost of goods); sums to category-week |
+| `fact_sales_category_day` | Store × category × day | Integer units sold, units returned and net units; gross sales, discounts, markdowns, returns value, net sales; landed cost of units sold and product margin (net sales − landed cost of units sold). Shrink, write-downs and rebates are company-level, in fact_inventory_month |
+| `fact_sales_item_week` | Store × item × fiscal week in which the item was on sale at the store | Integer units sold, units returned and net units; gross sales, discounts, markdowns, returns value, net sales; average selling price (net sales ÷ net units, null when net units are zero); landed cost of units sold; sums to category-week |
 | `fact_price_change` | Item × effective date | Old and new price point, scope (all stores or listed stores) |
-| `fact_cost_history` | Item × effective date | Supplier cost and currency, inbound freight rate, duty and tariff rate; landed unit cost derived at the shipment-date exchange rate |
+| `fact_cost_history` | Item × effective date | Supplier cost and currency, inbound freight rate, duty and tariff rate, reason (opening cost, supplier cost change, freight rate change); landed unit cost derived at the shipment month's exchange rate |
 | `fact_macro_month` | Month × series × version | CAD/USD, base rate, CPI, minimum wages; observed for actuals, outlook for plans |
 | `fact_store_cost_month` | Store × month × account | Labour hours, wage rate, labour cost, occupancy, other store costs |
 | `fact_company_cost_month` | Cost centre × month × account | Distribution, marketing, head office, pre-opening |
-| `fact_inventory_month` | Category × month × version | Opening, receipts, landed cost of units sold, shrink, write-downs, closing, of which in-transit (at landed cost) |
+| `fact_inventory_month` | Category × month × version | Opening, receipts (of which emergency receipts), landed cost of units sold, shrink, write-downs, cost rounding, closing (of which in-transit), supplier rebates, cost of goods; at landed cost, to $0.0001 |
 | `fact_capex_month` | Project × month × version | Planned and actual spend |
 | `fact_driver_plan` | Entity × month × driver × version | Transactions, ticket, comparable %, openings, margin rates, cost rates |
 | `fact_pnl_month` | Entity × month × account × version | All P&L versions |
@@ -485,7 +496,7 @@ Eight extension modules are designed now and built when a role needs them; each 
 | FX hedging and tariff detail | `fact_fx_hedge`, tariff schedules by product and origin | Unhedged import cost; single duty and tariff rate per item in `fact_cost_history` | Chapters 1, 3 and 6 |
 | Full balance sheet | `fact_balance_sheet_month` | `fact_cash_debt_month` | Chapter 6 |
 
-**Seasonal buying** (eighth module): for each seasonal item and season, `fact_seasonal_buy` records the buy quantity (ordered before the window, at landed cost), units sold at full price, units sold at markdown and the markdown price, units written off, and stock-out weeks. It supports buy-quantity decisions of the newsvendor type: underage cost = full price − landed cost; overage cost = landed cost − markdown recovery. Sales during stock-outs show sales, not true demand. It replaces the category-level seasonal markdown and write-down rates in the core and reconciles to them. Used in chapter 3.
+**Seasonal buying** (eighth module): for each seasonal item and season, `fact_seasonal_buy` records the buy quantity (ordered before the window, at landed cost), units sold at full price, units sold at markdown and the markdown price, units written off, and stock-out weeks. The core release already reports counterfactual stock-out weeks (the weeks a window would have run out with emergency receipts switched off); the extension records real stock-outs, which limit sales. It supports buy-quantity decisions of the newsvendor type: underage cost = full price − landed cost; overage cost = landed cost − markdown recovery. Sales during stock-outs show sales, not true demand. It replaces the category-level seasonal markdown and write-down rates in the core and reconciles to them. Used in chapter 3.
 
 **Inventory equation reserved for the extension:** opening + receipts + transfers in − units sold − shrink − write-offs − transfers out = closing, plus open purchase commitments. Columns for transfers, write-offs and commitments are reserved in the design now.
 
@@ -505,8 +516,8 @@ The generator runs traffic first and rolls everything up from it, then builds ea
 4. **Item demand:** baseline expected units per item per store-day, then each item's price-response multiplier (section 12).
 5. **Items and sales:** expected units per bucket from transactions, units per transaction and within-month shares; integer items per store-day; multinomial allocation across buckets with weekly category drift (compositional, so categories always sum to items); a seasonal sell-through miss lowers its window's full-price units, half of the lost units sell in clearance and the rest are kept as unsold stock for inventory; returns per unit; all amounts in whole cents.
 6. **Items:** daily multinomial allocation of each bucket's units across its items by popularity, stored weekly; seasonal items only in their window and clearance period.
-7. **Cost of goods:** landed unit cost from `fact_cost_history` at the real exchange rate, supplier rebates, shrink, end-of-season write-downs.
-8. **Inventory and payables:** monthly receipts by the purchasing rule; inventory roll-forward at landed cost; payables by payment terms.
+7. **Inventory and cost of goods:** landed unit cost from `fact_cost_history` at the real exchange rate; forecasts from observed sales and the public plan; domestic, import and seasonal orders; the daily item ledger with emergency receipts; periodic weighted average cost; shrink in units; end-of-season write-offs; supplier rebates.
+8. **Purchases and payables:** purchase records with import deposits at the order month's rate and balances at the shipment month's rate (FX gain = deposit × rate change); store opening receipts by store; payables by payment terms.
 9. **Store costs:** labour hours = fixed coverage (2 staff × open hours) + hours per transaction × transactions, costed at the provincial wage path; occupancy from leases; other costs including card fees.
 10. **Company costs:** distribution (fixed + per unit), marketing, head office (fixed + inflation), pre-opening.
 11. **Capital and cash:** capex, depreciation, interest on the real base rate path, tax, cash flow, revolver, covenant.
@@ -536,7 +547,9 @@ Every check must pass exactly (to the cent or unit) or the dataset is rejected.
 
 **Inventory, cash and debt:**
 
-- Inventory: opening + receipts − landed cost of units sold − shrink − write-downs = closing, every category and month; and COGS = landed cost of units sold + shrink + write-downs − supplier rebates.
+- Inventory: opening + receipts − landed cost of units sold − shrink − write-downs − cost rounding = closing, every category and month; and COGS = landed cost of units sold + shrink + write-downs − supplier rebates. Stock on hand is never negative; landed cost of units sold ties across the category-day, item-week and inventory tables.
+- Steady-state emergency receipts from FY2026: below 2% of receipts at cost and below 1% of eligible non-seasonal item-months. FY2025, the warm-up period, is reported separately.
+- Turns, holiday build, shrink and gross margin are probabilistic bands from peer filings: each seed, including the real one, is reported against them and never retuned; their failure rates across 100 test seeds are recorded with the parameters. All other checks in this section are hard.
 - Cash: opening + flows = closing; revolver keeps cash at or above $2M.
 - Debt balances follow draws and repayments; leverage recalculates from its components.
 
@@ -571,6 +584,7 @@ M5 records unit sales, not transactions, so it informs only descriptive sales ac
 | Store opening pace and ramp-up | Public filings | Ramp-up sanity check |
 | CAD/USD, base rate, CPI, minimum wages | Bank of Canada, Statistics Canada, provincial governments | Observed history (tag O) |
 | Price response | Authored range, not M5 | Ranges in `ref_assumptions`; drawn values sealed; tested in scenarios |
+| Inventory cover and shrink unit rate | Public filings (turns, shrink) | Solved once on the FY2026 base world, then frozen; validated on 100 test seeds (`02_engine/validation/`) |
 
 **Output of Stage 1:** `01_calibration/calibrated_parameters.csv`, one row per generator driver. Every business assumption, behavioural parameter, cost rate, range and authored relationship the generator uses appears once in this table, and none exists only as a number in code; structural constants such as days in a week or months in a year stay in code. The table feeds `ref_assumptions` (the ranges visible in the story) and `sealed_world_parameters` (the exact values drawn). Sealed values never appear in this public file: a row points to its sealed draw by `sealed_parameter_id` only. M5 is credited per its usage terms, and its raw data is never committed to the repository.
 
@@ -658,6 +672,8 @@ kettlerock-value-stores/
 │   ├── tests/                         (pytest)
 │   ├── notebooks/engine_walkthrough.ipynb
 │   ├── schemas/                       (PostgreSQL schema and COPY loader)
+│   ├── tools/                         (master-file builders; inventory calibration and validation)
+│   ├── validation/                    (base-world calibration and 100-seed validation records)
 │   ├── commitment/                    (seal commitment manifest and commitments ledger; public)
 │   ├── config/                        (points to 01_calibration; never copies it)
 │   └── data/                          (published Parquet files and manifest)
