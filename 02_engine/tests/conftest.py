@@ -48,9 +48,24 @@ def sales_components(cfg, params, tables, traffic_components, test_sealed_bytes)
 
 
 @pytest.fixture(scope="session")
-def history(traffic_components, sales_components, tables):
+def inventory_components(cfg, params, tables, traffic_components, sales_components, test_sealed_bytes):
+    from kettlerock_engine.inventory import generate_inventory
+    from kettlerock_engine.traffic import read_sealed
+    from kettlerock_engine.world import seed_from_hex
+    return generate_inventory(cfg, params, tables, traffic_components, sales_components, seed_from_hex(TEST_SEED),
+                              read_sealed(test_sealed_bytes).events)
+
+
+@pytest.fixture(scope="session")
+def history(traffic_components, sales_components, inventory_components, tables):
     from kettlerock_engine.sales import publish
-    return publish(traffic_components, sales_components, tables)
+    from kettlerock_engine import inventory as INV
+    i = inventory_components
+    out = INV.add_cost_columns(publish(traffic_components, sales_components, tables), i["context"], i["ledger"],
+                               traffic_components, sales_components)
+    out["fact_inventory_month"] = INV.publish_inventory(i["context"], i["ledger"], tables)
+    out["fact_cost_history"] = i["cost_history"]
+    return out
 
 
 # A second public seed whose world includes a seasonal sell-through miss (Halloween 2024)
