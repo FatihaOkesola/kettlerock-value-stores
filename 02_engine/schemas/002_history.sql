@@ -19,6 +19,9 @@ CREATE TABLE fact_traffic_day (
 
 -- One row per store, category and day; amounts in dollars.
 -- net_sales = gross_sales - discounts - markdowns - returns_value; net_units = units_sold - units_returned.
+-- landed_cost_of_units_sold = net units x the item's average cost for the fiscal month (to $0.0001);
+-- product_margin = net_sales - landed_cost_of_units_sold. Shrink, write-downs and rebates are company-level
+-- (fact_inventory_month).
 DROP TABLE IF EXISTS fact_sales_category_day CASCADE;
 CREATE TABLE fact_sales_category_day (
     date_id INTEGER NOT NULL,
@@ -34,11 +37,14 @@ CREATE TABLE fact_sales_category_day (
     markdowns NUMERIC(14,2) NOT NULL,
     returns_value NUMERIC(14,2) NOT NULL,
     net_sales NUMERIC(14,2) NOT NULL,
+    landed_cost_of_units_sold NUMERIC(16,4) NOT NULL,
+    product_margin NUMERIC(16,4) NOT NULL,
     PRIMARY KEY (store_id, date_id, category_id)
 );
 
 -- One row per store, item and fiscal week in which the item was on sale at the store.
 -- average_selling_price = net_sales / net_units, null when net_units = 0.
+-- landed_cost_of_units_sold = net units x the item's average cost for the fiscal month (to $0.0001).
 DROP TABLE IF EXISTS fact_sales_item_week CASCADE;
 CREATE TABLE fact_sales_item_week (
     store_id TEXT NOT NULL,
@@ -54,5 +60,6 @@ CREATE TABLE fact_sales_item_week (
     returns_value NUMERIC(14,2) NOT NULL,
     net_sales NUMERIC(14,2) NOT NULL,
     average_selling_price NUMERIC(10,4),
+    landed_cost_of_units_sold NUMERIC(16,4) NOT NULL,
     PRIMARY KEY (store_id, product_id, fiscal_year, fiscal_week)
 );
