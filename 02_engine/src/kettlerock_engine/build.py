@@ -1,8 +1,9 @@
 """Command-line entry point: python -m kettlerock_engine.build
 
 Builds the structure tables (Milestone 1) and, once the world is sealed and the seal
-verifies, the trading history (Milestone 3 onward). Every table is written as a canonical
-CSV with its hash and row count in manifest.csv.
+verifies, the trading history (Milestone 3 onward): traffic, sales, cost of goods and
+inventory. Every table is written as a canonical CSV with its hash and row count in
+manifest.csv.
 """
 from .config import load_config
 from .params import Params
@@ -42,12 +43,19 @@ def build_history(cfg, params, tables) -> dict:
 
 
 def build_history_from(cfg, params, tables, seed_hex: str, sealed_bytes: bytes) -> dict:
-    """Traffic (Milestone 3) and sales (Milestone 4) from a given seed and sealed file."""
-    from .traffic import build_traffic
+    """Traffic (Milestone 3), sales (Milestone 4) and cost of goods and inventory (Milestone 5)."""
+    from .traffic import build_traffic, read_sealed
     from .sales import generate_sales, publish
+    from .world import seed_from_hex
+    from . import inventory
     traffic = build_traffic(cfg, params, tables, seed_hex, sealed_bytes, keep_components=True)
     sales = generate_sales(cfg, params, tables, traffic, seed_hex, sealed_bytes)
-    return publish(traffic, sales, tables)
+    inv = inventory.generate_inventory(cfg, params, tables, traffic, sales, seed_from_hex(seed_hex),
+                                       read_sealed(sealed_bytes).events)
+    out = inventory.add_cost_columns(publish(traffic, sales, tables), inv["context"], inv["ledger"], traffic, sales)
+    out["fact_inventory_month"] = inventory.publish_inventory(inv["context"], inv["ledger"], tables)
+    out["fact_cost_history"] = inv["cost_history"]
+    return out
 
 
 def main():
