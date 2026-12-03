@@ -7,7 +7,8 @@ The engine builds Kettlerock's synthetic data from the calibrated parameters in 
 | `src/kettlerock_engine/` | Engine modules, one per stage of the generation order |
 | `config/engine.toml` | Paths to the calibration files (read in place, never copied) |
 | `config/structure/` | Authored structure: store list, product catalogue, closure rules, planning versions |
-| `tools/` | Scripts that produced the structure files; re-running them reproduces the files byte for byte |
+| `tools/` | Scripts that produced the structure files (re-running them reproduces the files byte for byte), and `validate_inventory.py`, which writes the inventory calibration and validation records |
+| `validation/` | `inventory_base_world.csv` (the base-world calibration of the cover target and shrink unit rate) and `inventory_seed_validation.csv` (one row per public test seed at the frozen values) |
 | `schemas/` | PostgreSQL table definitions and the `COPY` loader |
 | `tests/` | Automated checks against the specification and the calibrated parameters |
 | `commitment/` | The published seal: `commitment_manifest.csv` and the `commitments.csv` ledger |
@@ -22,7 +23,17 @@ python -m kettlerock_engine.build
 python -m pytest
 ```
 
-The build writes canonical CSV files and `manifest.csv` (each file's SHA-256 hash and row count) to `output/csv`. It always builds the structure tables; the trading history (`fact_traffic_day`, `fact_sales_category_day`, `fact_sales_item_week` and later tables) is built only when the seal described below verifies. These files are the single source of truth; PostgreSQL tables are created with `schemas/001_structure.sql` and `schemas/002_history.sql` and loaded with `schemas/load_structure.sql` and `schemas/load_history.sql`, and the loaded row counts are checked against the manifest.
+The build writes canonical CSV files and `manifest.csv` (each file's SHA-256 hash and row count) to `output/csv`. It always builds the structure tables; the trading history (`fact_traffic_day`, `fact_sales_category_day`, `fact_sales_item_week`, `fact_inventory_month` and the full `fact_cost_history`) is built only when the seal described below verifies. These files are the single source of truth. PostgreSQL tables are created with `schemas/001_structure.sql`, `schemas/002_history.sql` and `schemas/003_inventory.sql` and loaded with `schemas/load_structure.sql` and `schemas/load_history.sql`; the loaded row counts are checked against the manifest, and the history loader checks that landed cost of units sold ties across tables and that the inventory roll-forward holds.
+
+## Inventory calibration and validation
+
+The cover target and the shrink unit rate are solved once on the FY2026 base world (the public plan, with no events and no noise) and frozen in `calibrated_parameters.csv`. They are then validated on 100 independent public test seeds, never the private one:
+
+```
+python tools/validate_inventory.py
+```
+
+Hard checks (the inventory roll-forward, stock never negative, the landed-cost ties, steady-state emergency receipts from FY2026) must pass on every seed. Turns, holiday build, shrink and gross margin are probabilistic bands from peer filings; the number of test seeds outside each band is documented in its parameter row, and a seed outside a band is reported, never retuned.
 
 ## The sealed world
 
