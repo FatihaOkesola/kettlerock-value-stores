@@ -1,0 +1,10 @@
+measure,value,parameter_id,value_in_parameter_file
+fy2026_base_world_net_sales,98401853.40046903,,
+fy2026_base_world_net_units,37547820.92613179,,
+distribution_fixed_fy2026,984018.5340046904,CO-10a,984018.53
+distribution_rate_per_net_unit,0.03931061149755773,CO-10b,0.0393106
+head_office_fy2026,4920092.670023452,CO-12a,4920092.67
+fixed_other_store_costs_per_sq_ft,7.866666666666666,SE-23,7.8667
+marketing_budget_fy2025,1340134.523658787,CO-11a,1340134.52
+marketing_budget_fy2026,1476027.801007036,CO-11b,1476027.8
+marketing_budget_fy2027,1614052.940575709,CO-11c,1614052.94
