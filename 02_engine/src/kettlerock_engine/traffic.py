@@ -74,9 +74,12 @@ def history_window(dim_date: pd.DataFrame, last_fy: int, last_q: int) -> tuple[d
     return start, end
 
 
+PRESSURE_FROM = pd.Period("2024-01", freq="M")
+
+
 def affordability_pressure(sources_dir) -> pd.DataFrame:
     """MAC-09: 12-month change in provincial CPI minus 12-month change in the provincial minimum wage, in points."""
-    cpi = pd.read_csv(sources_dir / "cpi_allitems_2023_2026.csv")
+    cpi = pd.read_csv(sources_dir / "cpi_allitems_2014_2026.csv")
     cpi["m"] = pd.PeriodIndex(cpi.ref_date, freq="M")
     mw = pd.read_csv(sources_dir / "minimum_wage_2022_2026.csv")
     mw["d"] = pd.to_datetime(mw.effective_date)
@@ -86,7 +89,9 @@ def affordability_pressure(sources_dir) -> pd.DataFrame:
         w = mw[mw.province == name].sort_values("d")
         wage = lambda p: w[w.d <= p.to_timestamp(how="end")].general_minimum_wage_cad.iloc[-1]
         for p in c.index:
-            if p - 12 in c.index:
+            # the pressure is needed from January 2024 (the 12 months before the history begins onward);
+            # the CPI file reaches back to 2014 for the lease-renewal rent step (SE-21)
+            if p >= PRESSURE_FROM and p - 12 in c.index:
                 rows.append((prov, p, 100 * (c[p] / c[p - 12] - 1) - 100 * (wage(p) / wage(p - 12) - 1)))
     return pd.DataFrame(rows, columns=["province", "month", "pressure"])
 
