@@ -1,6 +1,6 @@
 # Kettlerock Value Stores: Design Specification
 
-**Author:** Fatiha Abisola Okesola · **Version:** 3.5 · **Last updated:** 2026-11-28
+**Author:** Fatiha Abisola Okesola · **Version:** 3.6 · **Last updated:** 2026-12-03
 
 > A fictional Canadian value retailer, generated from synthetic data calibrated to public retail benchmarks and the M5 dataset, for one FY2028 planning season told in seven chapters across FP&A and strategic finance.
 
@@ -124,7 +124,7 @@ A mature standard store sells about $2.95M a year at about a 19% store contribut
 | Marketing | ≈ 1.5% of sales | A |
 | Head office G&A (including owner's monitoring fee) | ≈ 5% of sales | A |
 | Adjusted EBITDA (covenant basis) | ≈ 10% of sales (≈ $11M) | D |
-| Maintenance capex | ≈ $0.6M/yr (≈ $15K per store; with remodels, ≈ $34K per store) | A |
+| Maintenance capex | $15K a year per trading store (≈ $0.6M a year at 40 stores; with remodels, ≈ $34K per store) | A |
 | Depreciation | Store assets over lease term (≈ 10 years); IT over 3–5 years | A |
 | Tax | Authored blended effective tax rate for management planning, ≈ 26.5% | A |
 
@@ -135,10 +135,10 @@ A mature standard store sells about $2.95M a year at about a 19% store contribut
 | Term loan | $40M at 2022 close; 5% annual amortization; ≈ $32M today | A |
 | Revolving credit facility | $15M limit; drawn seasonally for the holiday inventory build | A |
 | Interest | Floating: base rate + 3.75% spread; historical base rate path is real | A, O |
-| Leverage covenant | Net debt ÷ covenant EBITDA (last 12 months) ≤ 3.50x | A |
+| Leverage covenant | Net debt ÷ covenant EBITDA (last 12 months): ≤ 6.00x from Q4 FY2025, 4.75x from Q4 FY2026, 4.00x from Q4 FY2027, 3.50x from Q4 FY2028; each step-down takes effect at a fiscal year-end test | A |
 | Internal headroom policy | At least 0.50x below the covenant | A |
 | Minimum liquidity | Cash + undrawn revolver ≥ $5M; minimum operating cash $2M | A |
-| Current leverage | ≈ 3.0x | D |
+| Current leverage | Derived from the history (≈ 3.4x at the Q3 FY2027 close in the median of 100 test seeds) | D |
 
 **Design check:** the numbers are set so that reaching 60 stores is possible but tight: after interest, tax, loan amortization and maintenance capex, free cash flow covers new-store capex only if EBITDA grows. Whether it does is the analysis, not the design.
 
@@ -258,15 +258,18 @@ Kettlerock reports on an internal management basis in CAD, with lease payments a
 
 **Covenant definitions:**
 
-- Covenant EBITDA = adjusted EBITDA on this basis: after lease payments, with no lease add-back. Measured over the last 12 months.
-- Net debt = term loan + revolver − cash. No lease liabilities.
-- Leverage = net debt ÷ covenant EBITDA; tested at each fiscal quarter end against 3.50x.
+- Covenant EBITDA = adjusted EBITDA on this basis: after lease payments, with no lease add-back, summed over the 12 fiscal months ending at the test month. It keeps inventory write-downs (seasonal misses included), emergency-receipt premiums, shrink, rebates, the owner's monitoring fee and the cost of any hidden event; nothing is added back as unusual, and there is no pro forma run-rate for new stores.
+- Pre-opening costs and one-off items sit below adjusted EBITDA in the P&L, so they are outside covenant EBITDA by definition, not by omission.
+- Net debt = closing term loan + closing revolver − closing cash. No lease liabilities.
+- Leverage = net debt ÷ covenant EBITDA; tested at each fiscal quarter end from Q4 FY2025, the first quarter with 12 months of history, and monitored monthly from then, against the covenant in force: 6.00x from Q4 FY2025, 4.75x from Q4 FY2026, 4.00x from Q4 FY2027 and the long-run 3.50x from Q4 FY2028. The loan closed in November 2022 against a smaller, younger store base, so the early tests allow for the ramp-up of stores opened since; each step-down takes effect at a fiscal year-end test, once the improved operating year is fully reflected in covenant EBITDA, never part-way through a year. The internal headroom policy is 0.50x below the covenant in force. If covenant EBITDA is zero or negative, leverage is not meaningful and the covenant is treated as failed, requiring lender review.
 
 **Other policy choices:**
 
 - Distribution costs sit below gross margin, not in COGS.
-- Tax uses an authored blended effective tax rate for management planning; provincial allocation and tax rules are not modelled.
-- Pre-opening costs are expensed as incurred and excluded from adjusted EBITDA.
+- Tax uses an authored blended effective tax rate (26.5%) for management planning; provincial allocation and tax rules are not modelled. Each month's tax = 26.5% × max(0, year-to-date pre-tax income) − tax already booked in the fiscal year, so annual tax = 26.5% × max(0, fiscal-year pre-tax income). A month in which year-to-date income falls carries a tax reversal, a refund assumption shown as a tax cash inflow. Tax is paid or refunded in the month, so there is no tax balance, and no loss carries forward between fiscal years.
+- Pre-opening costs ($40K a store) are expensed in the fiscal month before opening and excluded from adjusted EBITDA.
+- Capital spending is held as construction in progress until the asset is in service (a new store on its opening date, a remodel on its reopening date); depreciation is straight line from the fiscal month containing the in-service date, and fully depreciated assets are retired.
+- Equity is set once in the opening balance sheet at 2024-02-04 and then rolls forward: + net income − distributions (none while the term loan is outstanding) − the inventory cost-rounding adjustment.
 
 **Foreign exchange:** Kettlerock has no foreign subsidiaries, so there is no translation adjustment. Imports are recorded at the exchange rate on the shipment date, and that rate is built into landed cost, so the real currency effect on product cost flows into gross margin. Any difference between the shipment-date rate and the rate when the balance is paid is an FX transaction gain or loss, reported below operating income and excluded from adjusted EBITDA.
 
@@ -361,13 +364,23 @@ The core models monthly inventory by category with a seasonal build and simple p
 - **Emergency receipts:** because sales are generated before inventory and never limited by stock in the core release, any shortfall is met the same day at landed cost + 10% and reported on its own line. FY2025 is a forecast warm-up period, reported separately from steady-state validation; its emergency receipts stay in inventory, COGS and cash.
 - **Store stock:** each store's $180K opening inventory is a one-time receipt in the month before it opens, then a persistent target stock level replenished by normal orders; it is never added again, and it is recorded separately by store for opening economics.
 
-**Payables:** domestic suppliers are paid ≈ 30 days after delivery. Imports are paid 30% as a deposit when the order is placed and 70% at shipment; ownership transfers at shipment. Deposits are held as a current asset until shipment. All terms are authored and recorded in the registry.
+**Payables:** domestic suppliers, and emergency receipts, are paid 30 days after delivery. Imports are paid 30% as a deposit when the order is placed, at the order month's exchange rate, and 70% at shipment, at the shipment month's rate; ownership transfers at shipment. Deposits are held as a current asset until shipment. Inbound freight and duty are due 30 days after arrival at the distribution centre, on their own payable line. All terms are authored and recorded in the registry.
 
-**Cash flow (monthly):** adjusted EBITDA − pre-opening costs − cash one-off costs (none generated in the core release; the line is kept for later use) − change in net working capital (inventory including in-transit + supplier deposits − payables) − capex − interest − cash tax − term loan amortization = change in cash before revolver.
+**Returned units** go back to the store's sellable stock, are resold from the store, never travel back through the distribution centre, and reduce the next replenishment through the inventory ledger. The same assumption makes net units the driver of variable distribution cost.
 
-**Revolver rule:** draw to keep cash at the $2M minimum; repay when cash exceeds it. Liquidity = cash + undrawn revolver, tested against the $5M minimum.
+**Cash flow (monthly):** adjusted EBITDA − pre-opening costs − cash one-off costs (none generated in the core release; the line is kept for later use) − change in net working capital (inventory including in-transit + supplier deposits − supplier payables − freight and duty payables) + FX transaction gains − capex − interest − tax paid + tax reversals − term loan amortization = change in cash before revolver.
+
+**Revolver rule:** at each month end, draw the smaller of the amount needed to bring cash to $2M and the undrawn limit; cash above $2M repays the revolver until it is zero, then builds up. There is no sweep to the term loan. Cash below $2M with the revolver fully drawn is reported as a liquidity shortfall, as is liquidity (cash + undrawn revolver) below $5M.
+
+**Timing:** sales are collected the day they are made (no receivables); store, distribution, marketing, head office and pre-opening costs are paid in the month they are incurred; supplier rebates are received in cash in the month they are earned; capex is paid when spent; interest is an operating cash flow. Domestic and emergency receipts are paid 30 days after delivery; import deposits at order and balances at shipment; freight and duty 30 days after arrival, accrued from shipment, when the goods are owned. Freight and duty on shipments made before the history are valued at the opening cost. Depreciation before the history counts calendar months to January 2024, with 1–3 February 2024 included in January.
+
+**Interest:** each facility's balance at the start of the fiscal month × the daily prime rate + 3.75%, summed over the month's days ÷ 365; no commitment fee.
+
+**Term loan:** $40M drawn on 2022-11-30 (authored date); $500K repaid on the last day of each fiscal quarter from Q4 FY2023, so $37.5M at the start of FY2025 and $32.0M at the Q3 FY2027 close.
 
 **Covenant:** leverage recalculated each month for monitoring and tested at quarter ends (section 8).
+
+**Opening position (2024-02-04):** cash $2M; revolver zero; term loan $37.5M; inventory and supplier deposits from the opening inventory position; payables for receipts still within terms, including four weekly domestic deliveries on the Sundays before the history, each a quarter of the public start-up forecast of domestic non-seasonal units for the 28 days before it, at the opening cost (no generated sales enter the opening balance sheet); and fixed assets on a modelled opening basis, built from each store's opening capex, remodels at past lease renewals and maintenance, depreciated to that date. Opening equity = opening assets − opening liabilities, the only balancing figure in the model, labelled modelled opening book equity. The model does not reconstruct a full acquisition-accounting balance sheet and carries no acquisition goodwill, so for a buyout-funded business this figure is negative. Because the years before FY2025 are not generated, the opening assets, the opening debt schedule and the January 2024 exchange rate used for opening deposits are modelling assumptions, not reconstructed historical facts.
 
 The inventory and purchasing extension later replaces the simplified receipts rule with item-level replenishment and purchase orders, and must reconcile to these monthly balances.
 
@@ -471,7 +484,7 @@ The first release has 9 dimension tables, 13 fact tables and 4 reference or seal
 | `fact_capex_month` | Project × month × version | Planned and actual spend |
 | `fact_driver_plan` | Entity × month × driver × version | Transactions, ticket, comparable %, openings, margin rates, cost rates |
 | `fact_pnl_month` | Entity × month × account × version | All P&L versions |
-| `fact_cash_debt_month` | Month × version | Supplier deposits, payables, net working capital, FX transaction gains and losses, cash flow lines, cash, revolver, term loan, leverage, headroom, liquidity |
+| `fact_cash_debt_month` | Month × version | Balance sheet (cash, inventory, supplier deposits, construction in progress, net fixed assets, supplier payables, freight and duty payables, revolver, term loan, equity), equity roll-forward, FX transaction gains and losses, cash flow lines (tax paid and tax reversals separately), LTM covenant EBITDA, leverage, the covenant in force, headroom, liquidity, shortfall flags; a first row holds the opening position at 2024-02-04 |
 
 ### Reference and sealed tables
 
@@ -518,9 +531,9 @@ The generator runs traffic first and rolls everything up from it, then builds ea
 6. **Items:** daily multinomial allocation of each bucket's units across its items by popularity, stored weekly; seasonal items only in their window and clearance period.
 7. **Inventory and cost of goods:** landed unit cost from `fact_cost_history` at the real exchange rate; forecasts from observed sales and the public plan; domestic, import and seasonal orders; the daily item ledger with emergency receipts; periodic weighted average cost; shrink in units; end-of-season write-offs; supplier rebates.
 8. **Purchases and payables:** purchase records with import deposits at the order month's rate and balances at the shipment month's rate (FX gain = deposit × rate change); store opening receipts by store; payables by payment terms.
-9. **Store costs:** labour hours = fixed coverage (2 staff × open hours) + hours per transaction × transactions, costed at the provincial wage path; occupancy from leases; other costs including card fees.
-10. **Company costs:** distribution (fixed + per unit), marketing, head office (fixed + inflation), pre-opening.
-11. **Capital and cash:** capex, depreciation, interest on the real base rate path, tax, cash flow, revolver, covenant.
+9. **Store costs:** labour hours = fixed coverage (2 staff × open hours; 70% of hours on reduced-hours days, none on closure days) + hours per transaction × transactions, costed daily at the provincial minimum wage × 1.21; occupancy accrued daily from opening, closed days included, stepping up at lease renewals by the provincial CPI change over the expiring lease; card fees on net sales plus a fixed amount per square foot for utilities, repairs and supplies, rising with CPI.
+10. **Company costs:** distribution (a fixed part rising with CPI + a rate per net unit sold), marketing (each year's budget fixed before the year begins and spent evenly), head office (a fixed annual amount rising with CPI), pre-opening ($40K in the month before opening).
+11. **Capital and cash:** capex held in construction in progress until in service, depreciation, interest on the real base rate path, year-to-date tax, payables and deposits, cash flow, revolver, covenant, balance sheet and the equity roll-forward.
 12. **Plan versions:** long-range plan, budgets and Q1–Q2 forecasts, each from its as-of information only (section 10).
 13. **Checks** (section 20). Any failure rejects the dataset.
 
@@ -541,7 +554,7 @@ Every check must pass exactly (to the cent or unit) or the dataset is rejected.
 
 **Costs and P&L:**
 
-- Labour cost = hours × wage rate.
+- Labour cost = the sum of daily hours × hourly cost.
 - Actual P&L in `fact_pnl_month` = roll-up of the detail tables.
 - Gross margin, store contribution, adjusted EBITDA and operating income follow the section 8 definitions.
 
@@ -550,8 +563,10 @@ Every check must pass exactly (to the cent or unit) or the dataset is rejected.
 - Inventory: opening + receipts − landed cost of units sold − shrink − write-downs − cost rounding = closing, every category and month; and COGS = landed cost of units sold + shrink + write-downs − supplier rebates. Stock on hand is never negative; landed cost of units sold ties across the category-day, item-week and inventory tables.
 - Steady-state emergency receipts from FY2026: below 2% of receipts at cost and below 1% of eligible non-seasonal item-months. FY2025, the warm-up period, is reported separately.
 - Turns, holiday build, shrink and gross margin are probabilistic bands from peer filings: each seed, including the real one, is reported against them and never retuned; their failure rates across 100 test seeds are recorded with the parameters. All other checks in this section are hard.
-- Cash: opening + flows = closing; revolver keeps cash at or above $2M.
+- Cash: opening + flows = closing; cash is at or above $2M unless the revolver is fully drawn (a reported liquidity shortfall, not a failure).
 - Debt balances follow draws and repayments; leverage recalculates from its components.
+- Assets = liabilities + equity every month, with equity rolled forward from the opening balance sheet (never plugged after it).
+- Store labour, occupancy, store contribution, adjusted EBITDA and leverage are reported against their authored levels as probabilistic bands across 100 test seeds; a covenant breach or liquidity shortfall on any seed is reported as a fact of that world.
 
 **Planning and documentation:**
 
@@ -628,7 +643,7 @@ M5 records unit sales, not transactions, so it informs only descriptive sales ac
 
 The project follows one planning season at Kettlerock, from the Q3 FY2027 close in November 2026 to the late-January 2027 board meeting that approves the FY2028 plan and the refreshed long-range plan. Seven chapters answer the season's questions in dependency order; each chapter's decision becomes the starting point for the next, so the FY2028 plan is built in layers.
 
-The setting: supplier costs are rising against fixed price points, the newest Atlantic stores are still ramping, and each autumn the holiday inventory build pushes leverage toward the 3.50x covenant just as the October quarter-end test arrives. The private equity owner wants a credible exit plan at the same board meeting.
+The setting: supplier costs are rising against fixed price points, the newest Atlantic stores are still ramping, and each autumn the holiday inventory build pushes leverage up just as the October quarter-end test arrives, and the covenant steps down to 4.00x at the Q4 FY2027 test and to 3.50x at the Q4 FY2028 test, so the FY2028 plan must deleverage within the year. The private equity owner wants a credible exit plan at the same board meeting.
 
 | Chapter | Question | Led by | Builds on | Data |
 | --- | --- | --- | --- | --- |
