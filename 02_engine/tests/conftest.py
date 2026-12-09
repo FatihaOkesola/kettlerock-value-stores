@@ -57,7 +57,13 @@ def inventory_components(cfg, params, tables, traffic_components, sales_componen
 
 
 @pytest.fixture(scope="session")
-def history(traffic_components, sales_components, inventory_components, tables):
+def finance_components(cfg, params, tables, traffic_components, sales_components, inventory_components):
+    from kettlerock_engine.finance import generate_finance
+    return generate_finance(cfg, params, tables, traffic_components, sales_components, inventory_components)
+
+
+@pytest.fixture(scope="session")
+def history(traffic_components, sales_components, inventory_components, finance_components, tables):
     from kettlerock_engine.sales import publish
     from kettlerock_engine import inventory as INV
     i = inventory_components
@@ -65,6 +71,8 @@ def history(traffic_components, sales_components, inventory_components, tables):
                                traffic_components, sales_components)
     out["fact_inventory_month"] = INV.publish_inventory(i["context"], i["ledger"], tables)
     out["fact_cost_history"] = i["cost_history"]
+    from kettlerock_engine.finance import publish_finance
+    out.update(publish_finance(finance_components, tables))
     return out
 
 
