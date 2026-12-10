@@ -6,9 +6,9 @@ The engine builds Kettlerock's synthetic data from the calibrated parameters in 
 | --- | --- |
 | `src/kettlerock_engine/` | Engine modules, one per stage of the generation order |
 | `config/engine.toml` | Paths to the calibration files (read in place, never copied) |
-| `config/structure/` | Authored structure: store list, product catalogue, closure rules, planning versions |
-| `tools/` | Scripts that produced the structure files (re-running them reproduces the files byte for byte), and `validate_inventory.py` and `validate_finance.py`, which write the calibration and validation records |
-| `validation/` | `inventory_base_world.csv` and `finance_base_world.csv` (the base-world calibrations), and `inventory_seed_validation.csv` and `finance_seed_validation.csv` (one row per public test seed at the frozen values) |
+| `config/structure/` | Authored structure: store list, product catalogue, closure rules, planning versions, the long-range plan's opening schedule |
+| `tools/` | Scripts that produced the structure files (re-running them reproduces the files byte for byte), and `validate_inventory.py`, `validate_finance.py` and `validate_plans.py`, which write the calibration and validation records |
+| `validation/` | `inventory_base_world.csv` and `finance_base_world.csv` (the base-world calibrations), `inventory_seed_validation.csv` and `finance_seed_validation.csv` (one row per public test seed at the frozen values), `plans_cpi_check.csv` (each plan version's CPI path against the Bank of Canada's annual projections) and `plans_lrp_fixed_cost_check.csv` (the long-range plan's fixed costs per trading store-day) |
 | `schemas/` | PostgreSQL table definitions and the `COPY` loader |
 | `tests/` | Automated checks against the specification and the calibrated parameters |
 | `commitment/` | The published seal: `commitment_manifest.csv` and the `commitments.csv` ledger |
@@ -23,7 +23,7 @@ python -m kettlerock_engine.build
 python -m pytest
 ```
 
-The build writes canonical CSV files and `manifest.csv` (each file's SHA-256 hash and row count) to `output/csv`. It always builds the structure tables; the trading history (`fact_traffic_day`, `fact_sales_category_day`, `fact_sales_item_week`, `fact_inventory_month`, the full `fact_cost_history`, `fact_store_cost_month`, `fact_company_cost_month`, `fact_capex_month`, `fact_pnl_month` and `fact_cash_debt_month`) is built only when the seal described below verifies. These files are the single source of truth. PostgreSQL tables are created with `schemas/001_structure.sql`, `schemas/002_history.sql`, `schemas/003_inventory.sql` and `schemas/004_finance.sql` and loaded with `schemas/load_structure.sql` and `schemas/load_history.sql`; the loaded row counts are checked against the manifest, and the history loader checks that landed cost of units sold ties across tables that the inventory roll-forward holds, that the P&L ties to its detail tables, that the balance sheet balances and that cash, equity, net debt and leverage roll forward and recalculate.
+The build writes canonical CSV files and `manifest.csv` (each file's SHA-256 hash and row count) to `output/csv`. It always builds the structure tables; the trading history (`fact_traffic_day`, `fact_sales_category_day`, `fact_sales_item_week`, `fact_inventory_month`, the full `fact_cost_history`, `fact_store_cost_month`, `fact_company_cost_month`, `fact_capex_month`, `fact_pnl_month` and `fact_cash_debt_month`, the plan versions' rows in the last three, `fact_driver_plan`, `fact_macro_month` and `ref_assumptions`) is built only when the seal described below verifies. These files are the single source of truth. PostgreSQL tables are created with `schemas/001_structure.sql`, `schemas/002_history.sql`, `schemas/003_inventory.sql`, `schemas/004_finance.sql` and `schemas/005_plans.sql` and loaded with `schemas/load_structure.sql` and `schemas/load_history.sql`; the loaded row counts are checked against the manifest, and the history loader checks that landed cost of units sold ties across tables that the inventory roll-forward holds, that the actual P&L ties to its detail tables, and, for the actuals and every plan version, that net income agrees between the P&L and the cash and debt table, that the balance sheet balances and that cash, equity, net debt and leverage roll forward and recalculate.
 
 ## Inventory calibration and validation
 
@@ -44,6 +44,18 @@ python tools/validate_finance.py
 ```
 
 Labour, the P&L roll-up, the cash flow (direct method equal to indirect), the cash floor, debt, leverage, the balance-sheet identity and the equity roll-forward are hard checks on every seed. Store labour, occupancy, store contribution, adjusted EBITDA and leverage are reported against their authored levels; covenant breaches, full revolver draws and liquidity shortfalls are recorded by seed and quarter as facts of each world, never as build failures.
+
+## Plan versions
+
+The engine builds five plan versions: the FY2026 and FY2027 budgets, the long-range plan to FY2030, and the Q1 and Q2 FY2027 forecasts. Each is built from one frozen snapshot holding only what was known on its as-of date: actuals to its actuals-through date, supplier costs in effect, committed openings and remodels, leases as they then stood, and macro data already published, with the latest Bank of Canada Monetary Policy Report for the CPI outlook. The firewall test changes everything after those cut-offs, rebuilds each version and requires an identical result. Every assumption a version used is listed in `ref_assumptions`, and every macro month in `fact_macro_month` is tagged observed, outlook or authored with its source.
+
+The budgets, the long-range plan and the forecasts are generated planning cases, not management-approved or covenant-cleared plans: none includes a covenant remedy, and a version whose own numbers project a breach keeps it. In the long-range plan, head office and the fixed part of distribution are planned per trading store-day, so they step up as the estate grows; in forecasts, markdowns and inventory write-downs take last year's same-month rate without year-to-date scaling, a seasonal comparability rule.
+
+```
+python tools/validate_plans.py
+```
+
+writes each version's CPI path, averaged by calendar year, against the report's annual projections, and the long-range plan's fixed-cost check: the per-store-day rates reproducing the FY2026 base-world amounts, and planned trading store-days by year.
 
 ## The sealed world
 
