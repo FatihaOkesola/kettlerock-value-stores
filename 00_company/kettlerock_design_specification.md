@@ -1,6 +1,6 @@
 # Kettlerock Value Stores: Design Specification
 
-**Author:** Fatiha Abisola Okesola · **Version:** 3.7 · **Last updated:** 2026-12-09
+**Author:** Fatiha Abisola Okesola · **Version:** 3.8 · **Last updated:** 2026-12-09
 
 > A fictional Canadian value retailer, generated from synthetic data calibrated to public retail benchmarks and the M5 dataset, for one FY2028 planning season told in seven chapters across FP&A and strategic finance.
 
@@ -452,7 +452,7 @@ Two stores of numbers are kept apart: what management believed when planning (vi
 
 ## 16. Lineage and data dictionary
 
-Every column in every table has a dictionary entry (`ref_data_dictionary`) with its name, definition, unit, grain and one origin tag.
+Every column in every published table has a dictionary entry (`ref_data_dictionary`, authored in `config/structure/data_dictionary.csv`) with its position, data type (text, integer, decimal or date), scale (fixed decimal places), whether it may be empty, unit, the table's grain, a definition and one origin tag. The dictionary is not only documentation: the canonical writer serializes every column from it (section 23), and the PostgreSQL definitions must agree with it on type, scale and nullability.
 
 | Tag | Meaning | Example |
 | --- | --- | --- |
@@ -464,7 +464,7 @@ Every column in every table has a dictionary entry (`ref_data_dictionary`) with 
 | E | Hidden event | Competitor opening in one market |
 | D | Derived calculation | Average ticket = net sales ÷ transactions |
 
-Tagging is at column level in the dictionary, not on every row. Columns tagged B or O carry a source\_id that points to the benchmark source register (section 21).
+Tagging is at column level in the dictionary, not on every row. A column takes the tag of the last step that produced its values: transactions are S (a Poisson draw), net sales D (gross sales less discounts, markdowns and returns), landed cost R, CPI O. Columns tagged B or O carry a source\_id that points to the benchmark source register (section 21), or `row` when the table holds its own source\_id column. The dictionary covers every table published in `data/`, including empty tables and the release report; the manifest's columns are documented in `data/README.md`, and the validation records stay outside `data/` as engineering evidence.
 
 ## 17. Schema: core (first release)
 
@@ -481,7 +481,7 @@ The first release has 9 dimension tables, 13 fact tables and 4 reference or seal
 | `dim_product` | Item (≈ 180) | Category, department, price point, base unit cost (changes in fact\_cost\_history), import flag and currency, seasonal window, launch and discontinue dates |
 | `dim_scenario` | Version | Fields in section 9 |
 | `dim_account` | Account | Chart of accounts with the section 8 hierarchy |
-| `dim_capex_project` | Project | Type (new store, remodel, IT/DC), budget, planned and actual dates, linked store |
+| `dim_capex_project` | Version × project (project IDs repeat across versions) | Type (new store, remodel, maintenance), linked store, standard cost (new store and remodel), total spend and first and last spend months published for the version, in-service date (actual in the actuals, planned in a plan) |
 | `dim_debt_facility` | Facility | Term loan and revolver: limit, spread, amortization, covenant terms |
 
 ### Fact tables
@@ -491,7 +491,7 @@ The first release has 9 dimension tables, 13 fact tables and 4 reference or seal
 | `fact_traffic_day` | Store × day, every day from the store's opening (or the start of FY2025) to the Q3 FY2027 close, closed days included | Trading status (open, reduced hours, holiday closure, remodel closure, unplanned closure); integer transactions, zero on closed days; items and items per basket (added with category sales); return-only visits excluded |
 | `fact_sales_category_day` | Store × category × day | Integer units sold, units returned and net units; gross sales, discounts, markdowns, returns value, net sales; landed cost of units sold and product margin (net sales − landed cost of units sold). Shrink, write-downs and rebates are company-level, in fact_inventory_month |
 | `fact_sales_item_week` | Store × item × fiscal week in which the item was on sale at the store | Integer units sold, units returned and net units; gross sales, discounts, markdowns, returns value, net sales; average selling price (net sales ÷ net units, null when net units are zero); landed cost of units sold; sums to category-week |
-| `fact_price_change` | Item × effective date | Old and new price point, scope (all stores or listed stores) |
+| `fact_price_change` | Item × effective date | Old and new price point, scope (all stores or listed stores), listed stores. Empty in the core history: no price point changed |
 | `fact_cost_history` | Item × effective date | Supplier cost and currency, inbound freight rate, duty and tariff rate, reason (opening cost, supplier cost change, freight rate change); landed unit cost derived at the shipment month's exchange rate |
 | `fact_macro_month` | Calendar month × series × geography × version | CAD/USD, prime rate, CPI, minimum wages, each with as-of date, value type (observed, outlook, authored) and source |
 | `fact_store_cost_month` | Store × month × account | Labour hours, wage rate, labour cost, occupancy, other store costs |
@@ -551,11 +551,11 @@ The generator runs traffic first and rolls everything up from it, then builds ea
 10. **Company costs:** distribution (a fixed part rising with CPI + a rate per net unit sold), marketing (each year's budget fixed before the year begins and spent evenly), head office (a fixed annual amount rising with CPI), pre-opening ($40K in the month before opening).
 11. **Capital and cash:** capex held in construction in progress until in service, depreciation, interest on the real base rate path, year-to-date tax, payables and deposits, cash flow, revolver, covenant, balance sheet and the equity roll-forward.
 12. **Plan versions:** long-range plan, budgets and Q1–Q2 forecasts, each built from its own frozen snapshot (section 10), with its full monthly P&L, cash flow, balance sheet and covenant outlook.
-13. **Checks** (section 20). Any failure rejects the dataset.
+13. **Checks** (section 20): the release gate. The dataset is written to staging folders and checked there; only if every hard check passes do the staged files replace `output/csv` and `data/`. Both folders are replaced as one transaction: if either is locked, every step already taken is undone. A failed run replaces nothing and leaves its report in `output/release_checks_failed.csv`.
 
 ## 20. Reconciliation checks
 
-Every check must pass exactly (to the cent or unit) or the dataset is rejected.
+Every hard check must pass exactly (to the cent or unit) or the dataset is rejected. The release gate (`checks.py`) runs them on the staged canonical CSVs, the files that would be published, and on the same build's in-memory detail only where the dataset does not publish it (daily labour, the item ledger, the firewall rebuild). Each result is a row of `release_checks.csv`, published in `data/` with the dataset hash, engine version, GitHub commit and engine source hash: hard (pass or fail), band (inside or outside, never a failure), control total, or metadata.
 
 **Basket and sales:**
 
@@ -565,6 +565,7 @@ Every check must pass exactly (to the cent or unit) or the dataset is rejected.
 - Average ticket = net sales ÷ transactions.
 - Net units = units sold − units returned.
 - Gross sales − discounts − markdowns − returns value = net sales.
+- Gross sales = units sold × the item's list price point in `dim_product`, every item-week. The list price, not the realized price: discounts and markdowns legitimately change what the customer paid. The check is valid because no price point changed in the core history (`fact_price_change` is empty); once price changes exist, it must use price-effective dates, and the gate fails until it does.
 - Item-week units and net sales sum to category-week totals.
 - Stores sum to the company; days → weeks → 4-5-4 months → quarters → years tie exactly.
 
@@ -596,9 +597,12 @@ Every check must pass exactly (to the cent or unit) or the dataset is rejected.
 
 **Published data:**
 
-- The manifest lists every canonical CSV with its SHA-256 hash and row count; regenerated files must match it byte for byte.
-- After loading into PostgreSQL, row counts and control totals (net sales, units, cost of goods, closing cash) equal the canonical CSVs.
-- Each published Parquet file is a derivative of its canonical CSV, not a second source of truth: it carries its own hash in the manifest and reproduces the CSV's row count and control totals.
+- The canonical manifest lists every canonical CSV with its SHA-256 hash and row count; a stale hash, a missing entry or a missing file fails the gate, and a full regeneration from the seed must match it byte for byte.
+- Every published column has exactly one dictionary entry; a missing entry, a column out of order or a value that does not fit its declared type, scale or nullability stops the writer.
+- Each published Parquet file is a derivative of its canonical CSV, not a second source of truth: read back through the canonical writer, it reproduces the CSV byte for byte, and it carries its own hash in the public manifest.
+- `release_checks.csv` is a release report, not part of the canonical dataset: the dataset hash it records is the hash of the canonical manifest, which cannot include the report itself. The report's own hash and row count are recorded in `report_manifest.csv` beside the canonical CSVs and in the public manifest.
+- After loading into PostgreSQL, row counts equal the canonical manifest, the report's row count equals `report_manifest.csv`, and control totals (transactions, items, net sales, net units, cost of goods, closing cash) equal the release report.
+- The release build requires the GitHub commit of the engine code; the commit, engine version, engine source hash and dataset hash are recorded, and a missing or inconsistent value rejects the dataset. No public file holds a sealed parameter ID or sealed value: the gate scans the staged CSVs and Parquet files (read as values, not as compressed bytes), the report, both manifests, the notebooks, the seal commitment, the structure files with the dictionary, and the validation records, the same files the leak test scans.
 
 ## 21. Stage 1 calibration plan
 
@@ -720,7 +724,7 @@ kettlerock-value-stores/
 └── 09_ch6_value_creation/             (strategic finance for the owner)
 ```
 
-**Data outputs.** The engine writes canonical CSV files and a manifest (file, SHA-256 hash, row count). PostgreSQL is loaded from those exact files with `COPY` and checked against them; it is a loaded copy, not a separate source. The visible tables are published in `02_engine/data/` as Parquet derivatives with their own manifest hashes, after their size is measured. The canonical CSVs and the `sealed/` folder (the seed and the sealed world file, which holds the sealed parameter draws and the events log) are kept out of the repository; the sealed files are released after the season (section 15).
+**Data outputs.** The engine writes canonical CSV files and a manifest (file, SHA-256 hash, row count). Every column is serialized from its data dictionary entry, never from library defaults: columns in dictionary order, rows in key order, decimals at exactly their declared scale (formatted by integer arithmetic, and refused if a value would need rounding), integers without a decimal point, dates as YYYY-MM-DD, an empty field for null, UTF-8 with `\n` line endings, all through one writer. PostgreSQL is loaded from those exact files with `COPY` and checked against them; it is a loaded copy, not a separate source. The visible tables are published in `02_engine/data/` as Parquet derivatives (amounts as fixed-point decimals at their dictionary scale, never floating point; pyarrow pinned, because Parquet bytes depend on its version), with `release_checks.csv`, a public manifest giving each table's canonical CSV hash and Parquet hash, and `README.md`. A release takes two commits: the engine code first, then a build with that commit's SHA (`--commit`), then the data. `python -m kettlerock_engine.checks` verifies a release against its manifest and the current engine source. The canonical CSVs and the `sealed/` folder (the seed and the sealed world file, which holds the sealed parameter draws and the events log) are kept out of the repository; the sealed files are released after the season (section 15).
 
 **Stable identifiers.** Store, product, category and fiscal-period identifiers are fixed in the structure step and never change between regenerations or depend on random draws. Event identifiers are stable for a given seed and live in the sealed log.
 
