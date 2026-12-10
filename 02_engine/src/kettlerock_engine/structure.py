@@ -86,3 +86,13 @@ def build_dim_debt_facility(params: Params) -> pd.DataFrame:
          "facility_limit": params.value("CAP-03"), "annual_amortization_pct": "", "spread_over_base_pp": params.value("CAP-04"),
          "covenant_max_leverage": params.value("CAP-05"), "internal_headroom": params.value("CAP-06")},
     ])
+
+
+PRICE_CHANGE_COLUMNS = ["product_id", "effective_date", "old_price_point", "new_price_point", "scope", "store_ids"]
+
+
+def build_fact_price_change():
+    """Item price-point changes. No price point changed in the core history, so the table has no rows; the
+    release gate checks that every item sold at its dim_product price point. Once price changes exist, that
+    check must become a price-effective-date check."""
+    return pd.DataFrame({c: pd.Series(dtype=object) for c in PRICE_CHANGE_COLUMNS})

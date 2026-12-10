@@ -1417,3 +1417,29 @@ def version_outputs(r: dict, cfg, params: Params) -> dict:
             "store_costs": r["store_costs"], "drivers": _drivers(r["scenario_id"], r),
             "assumptions": assumptions_table({r["scenario_id"]: r}, params),
             "macro": macro[macro.scenario_id != "ACT"]}
+
+
+def firewall_differences(actuals: dict, results: dict, cfg, params: Params) -> dict:
+    """The firewall test for every generated version: change everything after its cut-offs (actuals, cost
+    changes, uncommitted stores, renewed rents and unpublished macro data), rebuild it, and compare every output.
+    Returns {scenario_id: None if identical, else the first output that changed}."""
+    import dataclasses
+    import tempfile
+    from pathlib import Path
+    out = {}
+    for sid in GENERATED:
+        snap = make_snapshot(sid, actuals, cfg)
+        bg = results[BUDGET_OF[sid]]["growth"] if sid in BUDGET_OF else None
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "sources"
+            perturb_macro_sources(cfg.calibration_sources, snap.as_of, src)
+            cfg2 = dataclasses.replace(cfg, calibration_sources=src)
+            again = build_version(make_snapshot(sid, perturb_after_cutoffs(actuals, snap), cfg2), params,
+                                  cfg.structure_dir, bg)
+            before, after = version_outputs(results[sid], cfg, params), version_outputs(again, cfg2, params)
+        out[sid] = None
+        for name in before:
+            if not before[name].reset_index(drop=True).equals(after[name].reset_index(drop=True)):
+                out[sid] = name
+                break
+    return out
