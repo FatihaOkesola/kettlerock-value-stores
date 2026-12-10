@@ -1,6 +1,6 @@
 # Kettlerock Value Stores: Design Specification
 
-**Author:** Fatiha Abisola Okesola · **Version:** 3.6 · **Last updated:** 2026-12-03
+**Author:** Fatiha Abisola Okesola · **Version:** 3.7 · **Last updated:** 2026-12-09
 
 > A fictional Canadian value retailer, generated from synthetic data calibrated to public retail benchmarks and the M5 dataset, for one FY2028 planning season told in seven chapters across FP&A and strategic finance.
 
@@ -155,7 +155,18 @@ Kettlerock grows from 30 stores at the start of FY2025 to 40 at the end of Q3 FY
 
 At the start of FY2025 the 30 stores were 23 in Ontario, 7 in Quebec and none in Atlantic Canada. The two planned Q4 FY2027 openings would bring Ontario to 28 and the company to 42.
 
-The long-range plan targets 60 stores by FY2030.
+The long-range plan (March 2025) targets 60 stores by FY2030, at the end-FY2025 province mix (25 Ontario, 8 Quebec, 1 Atlantic), fixed then and independent of later results:
+
+| Fiscal year | Ontario | Quebec | Atlantic | Openings | Stores at year end |
+| --- | --- | --- | --- | --- | --- |
+| FY2026 (committed) | 1 | 1 | 1 | 3 | 37 |
+| FY2027 | 4 | 1 | 0 | 5 | 42 |
+| FY2028 | 5 | 1 | 0 | 6 | 48 |
+| FY2029 | 4 | 2 | 0 | 6 | 54 |
+| FY2030 | 5 | 1 | 0 | 6 | 60 |
+| End of FY2030 | 44 | 14 | 2 | | 60 |
+
+Openings fall in fiscal months 2, 4, 5, 7 and 9 (five a year) or 2, 3, 5, 6, 8 and 9 (six a year), none in the holiday quarter, each a standard store at average size and strength 1.
 
 **Store attributes** (`dim_store`): province, region, location type (urban, suburban, small town), format (standard, compact), selling square feet, open date, remodel dates, lease start and end, rent per sq ft, cohort, `market_id`.
 
@@ -280,13 +291,15 @@ Seven planning versions sit beside the actuals; the generator builds five, and t
 | Version | Type | Case | As-of date | Actuals through | Built by | Status |
 | --- | --- | --- | --- | --- | --- | --- |
 | ACT | Actual | — | Rolling | Q3 FY2027 | Generator | — |
-| LRP\_2025 | Long-range plan FY2026–FY2030 | Base | Mar 2025 | FY2025 | Generator (board plan to 60 stores) | Approved |
-| BUD\_FY2026 | Budget | Base | Jan 2025 | Q3 FY2025 + estimate | Generator | Final |
-| BUD\_FY2027 | Budget | Base | Jan 2026 | Q3 FY2026 + estimate | Generator | Approved |
+| LRP\_2025 | Long-range plan FY2026–FY2030 | Base | Mar 2025 | FY2025 | Generator (board plan to 60 stores) | Generated planning case |
+| BUD\_FY2026 | Budget | Base | Jan 2025 | Q3 FY2025 + estimate | Generator | Generated planning case |
+| BUD\_FY2027 | Budget | Base | Jan 2026 | Q3 FY2026 + estimate | Generator | Generated planning case |
 | FCST\_FY2027\_Q1 | Forecast (3 + 9) | Base | May 2026 | Q1 FY2027 | Generator (as FP&A) | Superseded |
 | FCST\_FY2027\_Q2 | Forecast (6 + 6) | Base | Aug 2026 | Q2 FY2027 | Generator (as FP&A) | Current |
 | FCST\_FY2027\_Q3 | Forecast (9 + 3) | Base | Nov 2026 | Q3 FY2027 | Analyst | Deliverable |
 | PLAN\_FY2028 | Plan | Base, Upside, Downside | Nov 2026 (draft started after the Q3 close) | Q3 FY2027, plus the Q3 forecast for Q4 | Analyst | Deliverable |
+
+**Status:** "Generated planning case" means the generator produced the version under the planning rules in section 10 from the information available on its as-of date. It does not mean management approved it or that it clears the covenant; no covenant remedy is built into any generated version, and a version can show a projected breach.
 
 **Version fields** (`dim_scenario`): `scenario_id`, `scenario_type`, `scenario_case`, `planning_cycle`, `as_of_date`, `actuals_through`, `version_status`, `assumption_set_id`, `prepared_by`.
 
@@ -294,21 +307,23 @@ Each version links to one assumption set in the registry (section 15), so every 
 
 ## 10. Forecast methods and information firewall
 
-Every plan version is built by a stated method from information available on its as-of date only; no artificial bias is added. Forecast error may reflect unavailable information, stochastic variation, model limitations, or inaccurate assumptions. The information firewall prevents future-data leakage.
+Every plan version is built by a stated method from information available on its as-of date only. No generated version carries an explicit optimism or pessimism parameter; the growth rates, opening plans and macro assumptions each one embeds are judgements, recorded in its assumption set. Forecast error may reflect unavailable information, stochastic variation, model limitations, or inaccurate assumptions. The information firewall prevents future-data leakage.
 
 | Version | Method |
 | --- | --- |
-| Long-range plan, budgets | Driver-based monthly forecast: traffic, ticket, category mix, margin rates, cost rates and the opening schedule, taken from the version's assumption set |
-| Q1 and Q2 forecasts (generated as FP&A) | Actual results to date + driver-based forecast for remaining months. Comparable sales driver = blend of year-to-date trend and budget assumption under a fixed rule: weight on the year-to-date trend = months of actuals ÷ 12 (Q1 forecast 0.25, Q2 forecast 0.50). The rule is fixed before generation and recorded in the registry. Seasonality follows last year's actual monthly shape. Cost rates follow year-to-date run rates. Openings follow the schedule known on the as-of date |
+| Budgets | Driver-based monthly plan by store. Transactions and ticket = the normalised base-year store-month × (1 + comparable growth), × the public ramp ratio for stores under three years old; stores without a fully traded base month follow the public curve at strength 1. Comparable growth is calendar-adjusted from matched store-days (same store, same fiscal day of year, a full open day in both years, stores past three years), transactions and ticket separately, with at least two full quarters observed; otherwise the public rates (1.5% transactions, 2.0% ticket) as a recorded fallback. The base year is normalised for closures and remodel lifts (observed after three full months, otherwise the 5% planning lift); hidden events stay in it. Category mix, gross-to-net and cost-of-goods rates from the latest same actual month, cost lines × a landed-cost index at the supplier costs in effect and the FX outlook. The rest of the current year is estimated by the same method at the observed rate, or, without an earlier year (FY2026 budget), from the public curve scaled to the year-to-date level |
+| Long-range plan | The same method at company level with the public rates, the 3, 5, 6, 6, 6 opening schedule by province (section 5), new stores at strength 1, and a remodel at each lease renewal. Head office and the fixed part of distribution step up with the estate: each is planned per trading store-day, at the FY2026 base-world total divided by FY2026 base-world trading store-days, indexed by Canada CPI, so FY2026 reproduces the base-world amounts. The per-unit distribution rate is not scaled. Budgets and forecasts keep the company totals, as the actuals do |
+| Q1 and Q2 forecasts (generated as FP&A) | Actual months carried unchanged + a driver-based forecast for the remaining months. Each remaining month = last year's store-month × (1 + g), g = w × year-to-date comparable growth + (1 − w) × the budget's growth, w = months of actuals ÷ 12 (Q1 forecast 0.25, Q2 forecast 0.50), for transactions and ticket separately; blending growth rates, never levels, so no month is grown twice. The rule is fixed before generation and recorded in the registry. Seasonality follows last year's actual months. Cost and gross-to-net rates are last year's same-month rates × this year's year-to-date rate over last year's for the same months, except markdowns and inventory write-downs, which take last year's same-month rate unscaled. This is a seasonal comparability rule: these lines are lumpy, so a year-to-date ratio says nothing about the rest of the year. It is not a claim that last year's events repeat. Openings follow the schedule known on the as-of date |
 | Q3 forecast and FY2028 plan (analyst) | Analyst's choice. A comparison of run-rate and driver-based methods is part of the analysis |
 
 **Information firewall:**
 
-1. A forecast builder receives only (a) actuals dated on or before its as-of date and (b) its own visible assumption set.
+1. A forecast builder receives one frozen snapshot: actuals through its actuals-through date, supplier-cost changes in effect on its as-of date, the openings and remodels committed by then (12 months before the first day of their fiscal month), leases as they stood on that date, macro data published by then, and its own dated assumption set.
 2. It never receives sealed world parameters, the events log, or future actuals.
 3. Forward macro inputs come from the outlook available on the as-of date (section 11), not from later realized values.
-4. **Firewall test:** after building each version, the generator perturbs all actuals after the as-of date and rebuilds. If the version changes, the build fails.
-5. No optimism or pessimism bias parameter exists in the generated forecasts.
+4. **Firewall test:** after building each version, the generator changes every actual after its actuals-through date, every cost change after its as-of date, every store not yet committed and the renewed rent of every lease renewed later, and rebuilds. If the version changes, the build fails.
+5. No explicit optimism or pessimism parameter exists in the generated versions.
+6. No generated version includes a covenant remedy (equity cure, waiver, amendment or cost action). Where a version's own numbers project a breach, the breach stays in it; the status "Generated planning case" (section 9) records that the version was produced by these rules, not approved or covenant-cleared.
 
 ## 11. Macro inputs
 
@@ -316,13 +331,14 @@ Real historical macro data drives the actual period; every plan uses forward ass
 
 | Input | Actual period (Feb 2024 – Oct 2026) | Plan versions |
 | --- | --- | --- |
-| CAD/USD exchange rate | Real historical rates (Bank of Canada), tag O | Outlook as of each version's as-of date, tag A (informed by public forecasts then available) |
-| Base interest rate | Real historical path, tag O | As above |
-| Consumer price inflation | Real historical CPI (Statistics Canada), tag O | As above |
-| Provincial minimum wages | Real published rates and announced increases, tag O | Announced increases known at the as-of date; beyond that, authored |
+| CAD/USD exchange rate | Real historical rates (Bank of Canada), tag O | Held flat at the latest monthly average published before the as-of date: Kettlerock's authored assumption, tag A (the Bank does not forecast exchange rates) |
+| Base interest rate | Real historical path, tag O | Prime held flat at the overnight target on the as-of date + 2.20: authored, tag A (the Bank publishes no rate path) |
+| Consumer price inflation | Real historical CPI (Statistics Canada), tag O, visible 21 days after its month ends | The reported quarterly anchor rates of the latest Monetary Policy Report published by the as-of date, interpolated monthly from the last observed rate; 2.0% beyond the report's horizon, Kettlerock's extrapolation anchored to the Bank's target; national rate for each province. Calendar-year averages are checked against the report's annual projections |
+| Provincial minimum wages | Real published rates and announced increases, tag O | Increases effective within 6 months of the as-of date known; later ones on the anniversary of the last known one at projected CPI, authored |
 
 - FY2028 planning carries three macro paths (base, upside, downside), each recorded in the registry.
-- Historical data is never presented as if it were known before it happened: the FY2027 budget uses the January 2026 outlook, not rates realized later.
+- Historical data is never presented as if it were known before it happened: the FY2027 budget, set on 2026-01-15, uses the October 2025 Monetary Policy Report, the latest published by then, not the January 2026 report or rates realized later. The reports used: October 2024 (FY2026 budget), January 2025 (long-range plan), October 2025 (FY2027 budget), April 2026 (Q1 forecast), July 2026 (Q2 forecast).
+- `fact_macro_month` tags every value observed, outlook (a published forward value) or authored, with its as-of date and source.
 - Every observed series has a row in the benchmark source register (section 21), referenced from the data dictionary by source\_id.
 
 **Affordability and trade-down:** low-income affordability pressure is a public driver derived from real data: the 12-month change in provincial all-items CPI minus the 12-month change in the provincial general minimum wage. Minimum wage growth stands in for the pay of Kettlerock's lower-income customers, not for overall household income. How strongly transactions respond to that pressure is a sealed coefficient (MAC-10). Interest rates affect interest expense directly and customer demand only through this channel. Elections, recessions and other external shocks are never invented in the actual period; they are tested as forward scenarios in the FY2028 plan.
@@ -477,12 +493,12 @@ The first release has 9 dimension tables, 13 fact tables and 4 reference or seal
 | `fact_sales_item_week` | Store × item × fiscal week in which the item was on sale at the store | Integer units sold, units returned and net units; gross sales, discounts, markdowns, returns value, net sales; average selling price (net sales ÷ net units, null when net units are zero); landed cost of units sold; sums to category-week |
 | `fact_price_change` | Item × effective date | Old and new price point, scope (all stores or listed stores) |
 | `fact_cost_history` | Item × effective date | Supplier cost and currency, inbound freight rate, duty and tariff rate, reason (opening cost, supplier cost change, freight rate change); landed unit cost derived at the shipment month's exchange rate |
-| `fact_macro_month` | Month × series × version | CAD/USD, base rate, CPI, minimum wages; observed for actuals, outlook for plans |
+| `fact_macro_month` | Calendar month × series × geography × version | CAD/USD, prime rate, CPI, minimum wages, each with as-of date, value type (observed, outlook, authored) and source |
 | `fact_store_cost_month` | Store × month × account | Labour hours, wage rate, labour cost, occupancy, other store costs |
 | `fact_company_cost_month` | Cost centre × month × account | Distribution, marketing, head office, pre-opening |
 | `fact_inventory_month` | Category × month × version | Opening, receipts (of which emergency receipts), landed cost of units sold, shrink, write-downs, cost rounding, closing (of which in-transit), supplier rebates, cost of goods; at landed cost, to $0.0001 |
 | `fact_capex_month` | Project × month × version | Planned and actual spend |
-| `fact_driver_plan` | Entity × month × driver × version | Transactions, ticket, comparable %, openings, margin rates, cost rates |
+| `fact_driver_plan` | Entity × month × driver × version | Store transactions, ticket and labour hours; company transactions, ticket, stores trading, openings and comparable growth; category net-sales share and cost-of-goods rate |
 | `fact_pnl_month` | Entity × month × account × version | All P&L versions |
 | `fact_cash_debt_month` | Month × version | Balance sheet (cash, inventory, supplier deposits, construction in progress, net fixed assets, supplier payables, freight and duty payables, revolver, term loan, equity), equity roll-forward, FX transaction gains and losses, cash flow lines (tax paid and tax reversals separately), LTM covenant EBITDA, leverage, the covenant in force, headroom, liquidity, shortfall flags; a first row holds the opening position at 2024-02-04 |
 
@@ -534,7 +550,7 @@ The generator runs traffic first and rolls everything up from it, then builds ea
 9. **Store costs:** labour hours = fixed coverage (2 staff × open hours; 70% of hours on reduced-hours days, none on closure days) + hours per transaction × transactions, costed daily at the provincial minimum wage × 1.21; occupancy accrued daily from opening, closed days included, stepping up at lease renewals by the provincial CPI change over the expiring lease; card fees on net sales plus a fixed amount per square foot for utilities, repairs and supplies, rising with CPI.
 10. **Company costs:** distribution (a fixed part rising with CPI + a rate per net unit sold), marketing (each year's budget fixed before the year begins and spent evenly), head office (a fixed annual amount rising with CPI), pre-opening ($40K in the month before opening).
 11. **Capital and cash:** capex held in construction in progress until in service, depreciation, interest on the real base rate path, year-to-date tax, payables and deposits, cash flow, revolver, covenant, balance sheet and the equity roll-forward.
-12. **Plan versions:** long-range plan, budgets and Q1–Q2 forecasts, each from its as-of information only (section 10).
+12. **Plan versions:** long-range plan, budgets and Q1–Q2 forecasts, each built from its own frozen snapshot (section 10), with its full monthly P&L, cash flow, balance sheet and covenant outlook.
 13. **Checks** (section 20). Any failure rejects the dataset.
 
 ## 20. Reconciliation checks
@@ -571,6 +587,9 @@ Every check must pass exactly (to the cent or unit) or the dataset is rejected.
 **Planning and documentation:**
 
 - Firewall test passes for every generated plan version (section 10).
+- Every plan version's balance sheet balances, its cash and equity roll forward, and its P&L net income equals its cash-and-debt net income.
+- Each version's CPI path, averaged by calendar year, is within 0.5 points of the annual projections in the report it used; the gaps are recorded.
+- In the long-range plan, the per-store-day head office and fixed distribution rates times FY2026 base-world trading store-days reproduce the FY2026 base-world amounts to within $1; deflated by CPI, they grow exactly with planned trading store-days; the per-unit distribution cost is unchanged. Budgets keep the company totals.
 - No plan version references data after its as-of date.
 - Every column appears in `ref_data_dictionary` with a lineage tag.
 - Every assumption used by a version exists in `ref_assumptions` under its assumption set.
