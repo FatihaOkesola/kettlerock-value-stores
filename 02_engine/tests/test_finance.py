@@ -110,12 +110,12 @@ def test_pre_opening_in_the_month_before_opening(finance_components, tables, inv
 
 # ---------------------------------------------------------------- the P&L
 
-def test_pnl_rolls_up_from_the_detail_tables(history):
-    pnl = history["fact_pnl_month"].assign(a=lambda d: v(d.amount))
-    sc = history["fact_store_cost_month"]
-    cc = history["fact_company_cost_month"]
-    inv = history["fact_inventory_month"]
-    cat = history["fact_sales_category_day"]
+def test_pnl_rolls_up_from_the_detail_tables(actual_history):
+    pnl = actual_history["fact_pnl_month"].assign(a=lambda d: v(d.amount))
+    sc = actual_history["fact_store_cost_month"]
+    cc = actual_history["fact_company_cost_month"]
+    inv = actual_history["fact_inventory_month"]
+    cat = actual_history["fact_sales_category_day"]
     by = pnl.groupby("account_id").a.sum()
     assert by[["6000", "6100", "6200"]].sum() == v(sc.amount).sum()
     assert by[["7000", "7100", "7200", "8000"]].sum() == v(cc.amount).sum()
@@ -123,12 +123,12 @@ def test_pnl_rolls_up_from_the_detail_tables(history):
     assert by["4000"] - by["4100"] - by["4200"] - by["4300"] == v(cat.net_sales).sum()
 
 
-def test_net_income_is_the_signed_sum_of_accounts(history, tables):
-    pnl = history["fact_pnl_month"].assign(a=lambda d: v(d.amount))
+def test_net_income_is_the_signed_sum_of_accounts(actual_history, tables):
+    pnl = actual_history["fact_pnl_month"].assign(a=lambda d: v(d.amount))
     sign = tables["dim_account"].set_index("account_id").sign
     pnl["s"] = pnl.a * pnl.account_id.map(sign)
     ni = pnl.groupby(["fiscal_year", "fiscal_month"]).s.sum()
-    cd = history["fact_cash_debt_month"]
+    cd = actual_history["fact_cash_debt_month"]
     cd = cd[cd.row_type == "month"].set_index(["fiscal_year", "fiscal_month"])
     assert (ni.reindex(cd.index).to_numpy() == v(cd.net_income)).all()
 
@@ -207,8 +207,8 @@ def test_leverage_recalculates_and_the_covenant_status(M, params):
     assert set(M[M.covenant_test_month == 1].index % 100) == {3, 6, 9, 12}
 
 
-def test_balance_sheet_identity_every_month(history):
-    cd = history["fact_cash_debt_month"]
+def test_balance_sheet_identity_every_month(actual_history):
+    cd = actual_history["fact_cash_debt_month"]
     assets = v(cd.cash) + v(cd.inventory) + v(cd.supplier_deposits) + v(cd.construction_in_progress) + v(cd.net_fixed_assets)
     assert (assets == v(cd.total_assets)).all()
     liab = v(cd.supplier_payables) + v(cd.freight_duty_payables) + v(cd.revolver) + v(cd.term_loan)
@@ -219,8 +219,8 @@ def test_balance_sheet_identity_every_month(history):
     assert (nfa == v(cd.net_fixed_assets)).all()
 
 
-def test_equity_rolls_forward_from_the_opening_position(history):
-    cd = history["fact_cash_debt_month"]
+def test_equity_rolls_forward_from_the_opening_position(actual_history):
+    cd = actual_history["fact_cash_debt_month"]
     assert cd.row_type.iloc[0] == "opening position" and (cd.row_type.iloc[1:] == "month").all()
     e = v(cd.equity)
     roll = e[:-1] + v(cd.net_income)[1:] - v(cd.distributions)[1:] - v(cd.cost_rounding)[1:]
@@ -228,13 +228,13 @@ def test_equity_rolls_forward_from_the_opening_position(history):
     assert (v(cd.distributions)[1:] == 0).all()
 
 
-def test_inventory_on_the_balance_sheet_ties_to_the_inventory_table(history):
-    cd = history["fact_cash_debt_month"].iloc[1:]
-    inv = history["fact_inventory_month"].assign(c=lambda d: v(d.closing_inventory))
+def test_inventory_on_the_balance_sheet_ties_to_the_inventory_table(actual_history):
+    cd = actual_history["fact_cash_debt_month"].iloc[1:]
+    inv = actual_history["fact_inventory_month"].assign(c=lambda d: v(d.closing_inventory))
     closing = inv.groupby(["fiscal_year", "fiscal_month"]).c.sum().to_numpy()
     assert (v(cd.inventory) == closing).all()
-    opening = v(history["fact_inventory_month"].opening_inventory)[:3].sum()
-    assert v(history["fact_cash_debt_month"].inventory)[0] == opening
+    opening = v(actual_history["fact_inventory_month"].opening_inventory)[:3].sum()
+    assert v(actual_history["fact_cash_debt_month"].inventory)[0] == opening
 
 
 # ---------------------------------------------------------------- capital

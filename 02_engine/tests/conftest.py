@@ -63,7 +63,7 @@ def finance_components(cfg, params, tables, traffic_components, sales_components
 
 
 @pytest.fixture(scope="session")
-def history(traffic_components, sales_components, inventory_components, finance_components, tables):
+def actual_history(traffic_components, sales_components, inventory_components, finance_components, tables):
     from kettlerock_engine.sales import publish
     from kettlerock_engine import inventory as INV
     i = inventory_components
@@ -73,6 +73,24 @@ def history(traffic_components, sales_components, inventory_components, finance_
     out["fact_cost_history"] = i["cost_history"]
     from kettlerock_engine.finance import publish_finance
     out.update(publish_finance(finance_components, tables))
+    return out
+
+
+@pytest.fixture(scope="session")
+def plan_results(cfg, params, tables, actual_history):
+    from kettlerock_engine.plans import generate_plans
+    return generate_plans(cfg, params, {**tables, **actual_history})
+
+
+@pytest.fixture(scope="session")
+def history(cfg, params, tables, actual_history, plan_results):
+    import pandas as pd
+    from kettlerock_engine.plans import publish_plans
+    out = dict(actual_history)
+    planned = publish_plans(plan_results, {**tables, **actual_history}, cfg, params)
+    for name in ("fact_pnl_month", "fact_cash_debt_month", "fact_capex_month"):
+        out[name] = pd.concat([out[name], planned.pop(name)], ignore_index=True)
+    out.update(planned)
     return out
 
 
