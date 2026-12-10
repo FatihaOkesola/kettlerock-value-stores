@@ -11,6 +11,8 @@ SET search_path TO kettlerock;
 \copy dim_account FROM 'output/csv/dim_account.csv' WITH (FORMAT csv, HEADER true, NULL '')
 \copy dim_scenario FROM 'output/csv/dim_scenario.csv' WITH (FORMAT csv, HEADER true, NULL '')
 \copy dim_debt_facility FROM 'output/csv/dim_debt_facility.csv' WITH (FORMAT csv, HEADER true, NULL '')
+\copy fact_price_change FROM 'output/csv/fact_price_change.csv' WITH (FORMAT csv, HEADER true, NULL '')
+\copy ref_data_dictionary FROM 'output/csv/ref_data_dictionary.csv' WITH (FORMAT csv, HEADER true, NULL '')
 
 -- Post-load check: each count must equal the rows column in output/csv/manifest.csv
 SELECT 'dim_date' AS table_name, COUNT(*) AS loaded_rows FROM dim_date
@@ -21,4 +23,6 @@ UNION ALL SELECT 'dim_product', COUNT(*) FROM dim_product
 UNION ALL SELECT 'fact_cost_history', COUNT(*) FROM fact_cost_history
 UNION ALL SELECT 'dim_account', COUNT(*) FROM dim_account
 UNION ALL SELECT 'dim_scenario', COUNT(*) FROM dim_scenario
-UNION ALL SELECT 'dim_debt_facility', COUNT(*) FROM dim_debt_facility;
+UNION ALL SELECT 'dim_debt_facility', COUNT(*) FROM dim_debt_facility
+UNION ALL SELECT 'fact_price_change', COUNT(*) FROM fact_price_change
+UNION ALL SELECT 'ref_data_dictionary', COUNT(*) FROM ref_data_dictionary;

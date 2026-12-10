@@ -26,7 +26,7 @@ CREATE TABLE fact_driver_plan (
 DROP TABLE IF EXISTS fact_macro_month CASCADE;
 CREATE TABLE fact_macro_month (
     scenario_id TEXT NOT NULL,
-    as_of_date DATE,
+    as_of_date DATE NOT NULL,
     period TEXT NOT NULL,
     series TEXT NOT NULL,
     geography TEXT NOT NULL,
@@ -45,8 +45,8 @@ CREATE TABLE ref_assumptions (
     value TEXT NOT NULL,
     unit TEXT NOT NULL,
     scope TEXT NOT NULL,
-    effective_from DATE,
-    effective_to DATE,
+    effective_from DATE NOT NULL,
+    effective_to DATE NOT NULL,
     assumption_set_id TEXT NOT NULL,
     origin TEXT NOT NULL,
     source TEXT NOT NULL,

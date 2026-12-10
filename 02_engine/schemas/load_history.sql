@@ -1,5 +1,6 @@
--- Load the trading history from the canonical CSVs, then check row counts against manifest.csv.
--- Run from the 02_engine folder with psql:  psql -d kettlerock -f schemas/load_history.sql
+-- Load the trading history from the canonical CSVs, then check every table's row count against manifest.csv and
+-- the control totals against release_checks.csv (written by the release gate). Run after load_structure.sql,
+-- from the 02_engine folder with psql:  psql -d kettlerock -f schemas/load_history.sql
 SET search_path TO kettlerock;
 
 \copy fact_traffic_day FROM 'output/csv/fact_traffic_day.csv' WITH (FORMAT csv, HEADER true, NULL '')
@@ -14,20 +15,66 @@ SET search_path TO kettlerock;
 \copy fact_driver_plan FROM 'output/csv/fact_driver_plan.csv' WITH (FORMAT csv, HEADER true, NULL '')
 \copy fact_macro_month FROM 'output/csv/fact_macro_month.csv' WITH (FORMAT csv, HEADER true, NULL '')
 \copy ref_assumptions FROM 'output/csv/ref_assumptions.csv' WITH (FORMAT csv, HEADER true, NULL '')
+\copy dim_capex_project FROM 'output/csv/dim_capex_project.csv' WITH (FORMAT csv, HEADER true, NULL '')
+\copy release_checks FROM 'output/csv/release_checks.csv' WITH (FORMAT csv, HEADER true, NULL '')
 
--- Post-load check: each count must equal the rows column in output/csv/manifest.csv
-SELECT 'fact_traffic_day' AS table_name, COUNT(*) AS loaded_rows FROM fact_traffic_day
-UNION ALL SELECT 'fact_sales_category_day', COUNT(*) FROM fact_sales_category_day
-UNION ALL SELECT 'fact_sales_item_week', COUNT(*) FROM fact_sales_item_week
-UNION ALL SELECT 'fact_inventory_month', COUNT(*) FROM fact_inventory_month
-UNION ALL SELECT 'fact_store_cost_month', COUNT(*) FROM fact_store_cost_month
-UNION ALL SELECT 'fact_company_cost_month', COUNT(*) FROM fact_company_cost_month
-UNION ALL SELECT 'fact_capex_month', COUNT(*) FROM fact_capex_month
-UNION ALL SELECT 'fact_pnl_month', COUNT(*) FROM fact_pnl_month
-UNION ALL SELECT 'fact_cash_debt_month', COUNT(*) FROM fact_cash_debt_month
-UNION ALL SELECT 'fact_driver_plan', COUNT(*) FROM fact_driver_plan
-UNION ALL SELECT 'fact_macro_month', COUNT(*) FROM fact_macro_month
-UNION ALL SELECT 'ref_assumptions', COUNT(*) FROM ref_assumptions;
+-- Row counts against the canonical manifest: every gap must be 0
+CREATE TEMP TABLE loaded_manifest (file TEXT, sha256 TEXT, rows BIGINT);
+\copy loaded_manifest FROM 'output/csv/manifest.csv' WITH (FORMAT csv, HEADER true)
+SELECT m.file, m.rows AS manifest_rows, c.loaded_rows, COALESCE(c.loaded_rows, -1) - m.rows AS gap
+FROM loaded_manifest m
+LEFT JOIN (
+          SELECT 'dim_date.csv' AS file, COUNT(*) AS loaded_rows FROM dim_date
+UNION ALL SELECT 'dim_holiday.csv', COUNT(*) FROM dim_holiday
+UNION ALL SELECT 'dim_market.csv', COUNT(*) FROM dim_market
+UNION ALL SELECT 'dim_store.csv', COUNT(*) FROM dim_store
+UNION ALL SELECT 'dim_product.csv', COUNT(*) FROM dim_product
+UNION ALL SELECT 'fact_cost_history.csv', COUNT(*) FROM fact_cost_history
+UNION ALL SELECT 'dim_account.csv', COUNT(*) FROM dim_account
+UNION ALL SELECT 'dim_scenario.csv', COUNT(*) FROM dim_scenario
+UNION ALL SELECT 'dim_debt_facility.csv', COUNT(*) FROM dim_debt_facility
+UNION ALL SELECT 'fact_price_change.csv', COUNT(*) FROM fact_price_change
+UNION ALL SELECT 'ref_data_dictionary.csv', COUNT(*) FROM ref_data_dictionary
+UNION ALL SELECT 'fact_traffic_day.csv', COUNT(*) FROM fact_traffic_day
+UNION ALL SELECT 'fact_sales_category_day.csv', COUNT(*) FROM fact_sales_category_day
+UNION ALL SELECT 'fact_sales_item_week.csv', COUNT(*) FROM fact_sales_item_week
+UNION ALL SELECT 'fact_inventory_month.csv', COUNT(*) FROM fact_inventory_month
+UNION ALL SELECT 'fact_store_cost_month.csv', COUNT(*) FROM fact_store_cost_month
+UNION ALL SELECT 'fact_company_cost_month.csv', COUNT(*) FROM fact_company_cost_month
+UNION ALL SELECT 'fact_capex_month.csv', COUNT(*) FROM fact_capex_month
+UNION ALL SELECT 'fact_pnl_month.csv', COUNT(*) FROM fact_pnl_month
+UNION ALL SELECT 'fact_cash_debt_month.csv', COUNT(*) FROM fact_cash_debt_month
+UNION ALL SELECT 'fact_driver_plan.csv', COUNT(*) FROM fact_driver_plan
+UNION ALL SELECT 'fact_macro_month.csv', COUNT(*) FROM fact_macro_month
+UNION ALL SELECT 'ref_assumptions.csv', COUNT(*) FROM ref_assumptions
+UNION ALL SELECT 'dim_capex_project.csv', COUNT(*) FROM dim_capex_project
+) c USING (file)
+ORDER BY m.file;
+
+-- The release report is not part of the canonical dataset (the dataset hash it records cannot include itself),
+-- so its row count is checked against its own report_manifest.csv: the gap must be 0
+CREATE TEMP TABLE loaded_report_manifest (file TEXT, sha256 TEXT, rows BIGINT);
+\copy loaded_report_manifest FROM 'output/csv/report_manifest.csv' WITH (FORMAT csv, HEADER true)
+SELECT m.file, m.rows AS manifest_rows, (SELECT COUNT(*) FROM release_checks) AS loaded_rows,
+       (SELECT COUNT(*) FROM release_checks) - m.rows AS gap
+FROM loaded_report_manifest m;
+
+-- Control totals against the release gate's report: every gap must be 0
+SELECT r.check_id, r.table_name, r.description, r.value::NUMERIC AS release_value, x.loaded_value,
+       x.loaded_value - r.value::NUMERIC AS gap
+FROM release_checks r
+JOIN (
+          SELECT 'CT-01' AS check_id, SUM(transactions)::NUMERIC AS loaded_value FROM fact_traffic_day
+UNION ALL SELECT 'CT-02', SUM(items) FROM fact_traffic_day
+UNION ALL SELECT 'CT-03', SUM(net_sales) FROM fact_sales_category_day
+UNION ALL SELECT 'CT-04', SUM(net_units) FROM fact_sales_category_day
+UNION ALL SELECT 'CT-05', SUM(net_sales) FROM fact_sales_item_week
+UNION ALL SELECT 'CT-06', SUM(net_units) FROM fact_sales_item_week
+UNION ALL SELECT 'CT-07', SUM(cost_of_goods) FROM fact_inventory_month WHERE scenario_id = 'ACT'
+UNION ALL SELECT 'CT-08', (SELECT cash FROM fact_cash_debt_month WHERE scenario_id = 'ACT'
+                           ORDER BY fiscal_year DESC, fiscal_month DESC LIMIT 1)
+) x USING (check_id)
+ORDER BY r.check_id;
 
 -- Reconciliation: items equal category units sold, and category days equal item weeks in total
 SELECT
