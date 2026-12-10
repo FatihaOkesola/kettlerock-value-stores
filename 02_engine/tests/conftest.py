@@ -91,7 +91,27 @@ def history(cfg, params, tables, actual_history, plan_results):
     for name in ("fact_pnl_month", "fact_cash_debt_month", "fact_capex_month"):
         out[name] = pd.concat([out[name], planned.pop(name)], ignore_index=True)
     out.update(planned)
+    from kettlerock_engine.build import build_dim_capex_project
+    out["dim_capex_project"] = build_dim_capex_project(out["fact_capex_month"], params)
     return out
+
+
+@pytest.fixture(scope="session")
+def dictionary(cfg):
+    from kettlerock_engine.outputs import load_dictionary
+    return load_dictionary(cfg.structure_dir)
+
+
+@pytest.fixture(scope="session")
+def staged(tmp_path_factory, tables, history, dictionary):
+    """The test world written by the canonical writer, as the release gate sees it."""
+    from kettlerock_engine.outputs import write_table, write_manifest
+    from kettlerock_engine.checks import load_staged
+    d = tmp_path_factory.mktemp("staged")
+    every = {**tables, **history}
+    names = sorted(every)
+    write_manifest([write_table(every[n], n, d, dictionary) for n in names], d)
+    return d, names, load_staged(d, names)
 
 
 # A second public seed whose world includes a seasonal sell-through miss (Halloween 2024)

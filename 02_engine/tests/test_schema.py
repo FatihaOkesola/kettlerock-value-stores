@@ -17,7 +17,7 @@ def _ddl_columns():
 
 
 def test_every_table_has_a_definition(tables, history):
-    assert set(_ddl_columns()) == set(tables) | set(history)
+    assert set(_ddl_columns()) == set(tables) | set(history) | {"release_checks"}
 
 
 def test_columns_match_csv_order(tables, history):

@@ -3,9 +3,9 @@ from kettlerock_engine.build import build_structure
 from kettlerock_engine.outputs import write_table
 
 
-def test_two_builds_identical(cfg, tmp_path):
-    a = {n: write_table(df, n, tmp_path / "a") for n, df in build_structure(cfg).items()}
-    b = {n: write_table(df, n, tmp_path / "b") for n, df in build_structure(cfg).items()}
+def test_two_builds_identical(cfg, tmp_path, dictionary):
+    a = {n: write_table(df, n, tmp_path / "a", dictionary) for n, df in build_structure(cfg).items()}
+    b = {n: write_table(df, n, tmp_path / "b", dictionary) for n, df in build_structure(cfg).items()}
     assert {n: e["sha256"] for n, e in a.items()} == {n: e["sha256"] for n, e in b.items()}
 
 

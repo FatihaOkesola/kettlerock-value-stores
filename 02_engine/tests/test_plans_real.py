@@ -2,11 +2,6 @@
 
 The firewall test is asserted for every version; plan-against-actual results and covenant outlooks are printed,
 never asserted or tuned (run with -s to see them)."""
-import dataclasses
-import tempfile
-from pathlib import Path
-
-import pandas as pd
 import pytest
 
 from kettlerock_engine import plans as P
@@ -25,17 +20,8 @@ def real(cfg, params, tables):
 def test_real_firewall(real, cfg, params):
     act = {k: (v[v.scenario_id == "ACT"].reset_index(drop=True) if "scenario_id" in v.columns and k.startswith("fact_") else v)
            for k, v in real.items()}
-    results = P.generate_plans(cfg, params, act)
-    for sid in P.GENERATED:
-        snap = P.make_snapshot(sid, act, cfg)
-        bg = results[P.BUDGET_OF[sid]]["growth"] if sid in P.BUDGET_OF else None
-        tmp = Path(tempfile.mkdtemp()) / "sources"
-        P.perturb_macro_sources(cfg.calibration_sources, snap.as_of, tmp)
-        cfg2 = dataclasses.replace(cfg, calibration_sources=tmp)
-        again = P.build_version(P.make_snapshot(sid, P.perturb_after_cutoffs(act, snap), cfg2), params, cfg.structure_dir, bg)
-        before, after = P.version_outputs(results[sid], cfg, params), P.version_outputs(again, cfg2, params)
-        for name in before:
-            pd.testing.assert_frame_equal(before[name].reset_index(drop=True), after[name].reset_index(drop=True), obj=f"{sid} {name}")
+    diffs = P.firewall_differences(act, P.generate_plans(cfg, params, act), cfg, params)
+    assert all(d is None for d in diffs.values()), diffs
 
 
 def test_real_results_reported(real, tables):
