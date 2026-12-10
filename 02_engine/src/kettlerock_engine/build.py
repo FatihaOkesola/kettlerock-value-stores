@@ -2,7 +2,7 @@
 
 Builds the structure tables (Milestone 1) and, once the world is sealed and the seal
 verifies, the trading history (Milestone 3 onward): traffic, sales, cost of goods and
-inventory, then costs, capital and cash. Every table is written as a canonical CSV with its hash and row count in
+inventory, then costs, capital and cash, then the plan versions. Every table is written as a canonical CSV with its hash and row count in
 manifest.csv.
 """
 from .config import load_config
@@ -43,8 +43,8 @@ def build_history(cfg, params, tables) -> dict:
 
 
 def build_history_from(cfg, params, tables, seed_hex: str, sealed_bytes: bytes) -> dict:
-    """Traffic (Milestone 3), sales (Milestone 4), cost of goods and inventory (Milestone 5), and costs, capital
-    and cash (Milestone 6)."""
+    """Traffic (Milestone 3), sales (Milestone 4), cost of goods and inventory (Milestone 5), costs, capital and
+    cash (Milestone 6), and the plan versions (Milestone 7)."""
     from .traffic import build_traffic, read_sealed
     from .sales import generate_sales, publish
     from .world import seed_from_hex
@@ -57,6 +57,14 @@ def build_history_from(cfg, params, tables, seed_hex: str, sealed_bytes: bytes) 
     out["fact_inventory_month"] = inventory.publish_inventory(inv["context"], inv["ledger"], tables)
     out["fact_cost_history"] = inv["cost_history"]
     out.update(finance.publish_finance(finance.generate_finance(cfg, params, tables, traffic, sales, inv), tables))
+    # plan versions (Milestone 7): each built only from a frozen snapshot of the published tables
+    import pandas as pd
+    from . import plans
+    published = {**tables, **out}
+    planned = plans.publish_plans(plans.generate_plans(cfg, params, published), published, cfg, params)
+    for name in ("fact_pnl_month", "fact_cash_debt_month", "fact_capex_month"):
+        out[name] = pd.concat([out[name], planned.pop(name)], ignore_index=True)
+    out.update(planned)
     return out
 
 
