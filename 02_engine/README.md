@@ -6,12 +6,13 @@ The engine builds Kettlerock's synthetic data from the calibrated parameters in 
 | --- | --- |
 | `src/kettlerock_engine/` | Engine modules, one per stage of the generation order |
 | `config/engine.toml` | Paths to the calibration files (read in place, never copied) |
-| `config/structure/` | Authored structure: store list, product catalogue, closure rules, planning versions, the long-range plan's opening schedule |
+| `config/structure/` | Authored structure: store list, product catalogue, closure rules, planning versions, the long-range plan's opening schedule, and `data_dictionary.csv`, which defines every published column and drives the canonical writer |
 | `tools/` | Scripts that produced the structure files (re-running them reproduces the files byte for byte), and `validate_inventory.py`, `validate_finance.py` and `validate_plans.py`, which write the calibration and validation records |
 | `validation/` | `inventory_base_world.csv` and `finance_base_world.csv` (the base-world calibrations), `inventory_seed_validation.csv` and `finance_seed_validation.csv` (one row per public test seed at the frozen values), `plans_cpi_check.csv` (each plan version's CPI path against the Bank of Canada's annual projections) and `plans_lrp_fixed_cost_check.csv` (the long-range plan's fixed costs per trading store-day) |
 | `schemas/` | PostgreSQL table definitions and the `COPY` loader |
 | `tests/` | Automated checks against the specification and the calibrated parameters |
 | `commitment/` | The published seal: `commitment_manifest.csv` and the `commitments.csv` ledger |
+| `data/` | The published dataset: one Parquet file per table, `release_checks.csv`, `manifest.csv` and a README |
 
 ## Running it
 
@@ -19,11 +20,31 @@ From the `02_engine` folder, with Python 3.11 or later:
 
 ```
 pip install -e .[dev]
-python -m kettlerock_engine.build
 python -m pytest
+python -m kettlerock_engine.build --commit <40-character SHA of the GitHub commit holding this engine code>
+python -m kettlerock_engine.checks
 ```
 
-The build writes canonical CSV files and `manifest.csv` (each file's SHA-256 hash and row count) to `output/csv`. It always builds the structure tables; the trading history (`fact_traffic_day`, `fact_sales_category_day`, `fact_sales_item_week`, `fact_inventory_month`, the full `fact_cost_history`, `fact_store_cost_month`, `fact_company_cost_month`, `fact_capex_month`, `fact_pnl_month` and `fact_cash_debt_month`, the plan versions' rows in the last three, `fact_driver_plan`, `fact_macro_month` and `ref_assumptions`) is built only when the seal described below verifies. These files are the single source of truth. PostgreSQL tables are created with `schemas/001_structure.sql`, `schemas/002_history.sql`, `schemas/003_inventory.sql`, `schemas/004_finance.sql` and `schemas/005_plans.sql` and loaded with `schemas/load_structure.sql` and `schemas/load_history.sql`; the loaded row counts are checked against the manifest, and the history loader checks that landed cost of units sold ties across tables that the inventory roll-forward holds, that the actual P&L ties to its detail tables, and, for the actuals and every plan version, that net income agrees between the P&L and the cash and debt table, that the balance sheet balances and that cash, equity, net debt and leverage roll forward and recalculate.
+A release takes two commits. The engine code is committed first; the build is then run with that commit's SHA, and its output is committed second. The build refuses to run without a well-formed commit SHA.
+
+The build writes every table into staging folders and runs the release gate there (`checks.py`, specification section 20). Every column is serialized from its entry in `config/structure/data_dictionary.csv`: decimals at exactly their declared scale, integers without a decimal point, dates as YYYY-MM-DD, an empty field for null. A value that would need rounding, an empty value in a column that may not be empty, or a column missing from the dictionary stops the build. Each table is then copied to Parquet, read back through the same writer, and must reproduce its CSV byte for byte. Only if every hard check passes do the staged files replace `output/csv` (the canonical CSVs and their manifest, private until the seed is released) and `data/` (the published Parquet files, `release_checks.csv` and the public manifest). Both folders are replaced as one transaction: if either is locked, every step already taken is undone and the previous release stays whole. A failed run replaces nothing and writes its report to `output/release_checks_failed.csv`. Before anything is replaced, the gate scans every file that will be public (the staged CSVs and Parquet files, read as values, the notebooks, the seal commitment, the structure files and the validation records) for sealed IDs and values, the same files the leak test scans.
+
+`release_checks.csv` is a release report, not part of the canonical dataset. The dataset hash it records is the hash of the canonical manifest, which therefore cannot list the report; the report's own hash and row count go into `output/csv/report_manifest.csv` and the public manifest.
+
+`python -m kettlerock_engine.checks` verifies a release from the published files alone: every file matches the public manifest, every Parquet file reproduces its canonical CSV hash, and the data was built from the current engine source. Anyone with the repository can run it. `python -m kettlerock_engine.build --structure-only` writes the structure tables without a release, before the world is sealed.
+
+PostgreSQL tables are created with `schemas/001_structure.sql` to `schemas/006_release.sql` and loaded with `schemas/load_structure.sql` and `schemas/load_history.sql`. The loaders compare every table's row count with the canonical manifest, the release report's row count with `report_manifest.csv`, and the control totals (transactions, items, net sales, net units, cost of goods, closing cash) with the release report, and the history loader repeats the reconciliations: landed cost across tables, the inventory roll-forward, the actual P&L against its detail tables and, for every version, net income, the balance sheet, cash, equity, net debt and leverage.
+
+## The release gate
+
+`release_checks.csv` has one row per check, each with the dataset hash, engine version, GitHub commit and engine source hash:
+
+| Class | What it means |
+| --- | --- |
+| hard | Must pass exactly, or the dataset is rejected: basket and sales identities, list price (gross sales = units sold × the item's price point, valid while no price point changes), item-week to category-week ties, the P&L against its detail tables, the inventory roll-forward, cash, debt, the balance sheet and leverage for every version, the plan firewall, the CPI paths, the long-range plan's fixed costs, the dictionary, the manifest, the Parquet round trip and the leak scan |
+| band | The real world's measure against its band, reported as inside or outside, never a failure: filing ranges for turns, holiday build, shrink, gross margin and imported share; the 5th to 95th percentile of the 100 test seeds for costs, contribution, adjusted EBITDA and leverage |
+| control total | Totals the PostgreSQL loader must reproduce |
+| metadata | The commit, engine version, engine source hash and dataset hash; a missing or inconsistent value rejects the dataset |
 
 ## Inventory calibration and validation
 

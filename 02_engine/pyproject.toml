@@ -4,10 +4,10 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kettlerock-engine"
-version = "0.5.0"
+version = "1.0.0"
 description = "Synthetic data engine for Kettlerock Value Stores, a fictional Canadian value retailer"
 requires-python = ">=3.11"
-dependencies = ["pandas>=2.0", "numpy>=1.24"]
+dependencies = ["pandas>=2.0", "numpy>=1.24", "pyarrow==26.0.1"]
 
 [project.optional-dependencies]
 dev = ["pytest>=7"]
